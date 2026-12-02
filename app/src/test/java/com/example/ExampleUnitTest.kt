@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.data.MediaType
 import com.example.data.PreviewMode
 import com.example.util.ShareHelper
 import org.junit.Assert.assertEquals
@@ -18,10 +19,22 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun `share helper date formatting handles zero and valid timestamps`() {
+  fun `media types include photo and video`() {
+    assertEquals(2, MediaType.entries.size)
+    assertTrue(MediaType.PHOTO in MediaType.entries)
+    assertTrue(MediaType.VIDEO in MediaType.entries)
+  }
+
+  @Test
+  fun `share helper date and duration formatting work correctly`() {
     assertEquals("", ShareHelper.formatPhotoDate(0L))
     assertEquals("", ShareHelper.formatPhotoDateTime(-1L))
     assertTrue(ShareHelper.formatPhotoDate(1700000000L).isNotBlank())
     assertTrue(ShareHelper.formatPhotoDateTime(1700000000L).isNotBlank())
+
+    assertEquals("", ShareHelper.formatDuration(0L))
+    assertEquals("0:14", ShareHelper.formatDuration(14_000L))
+    assertEquals("1:05", ShareHelper.formatDuration(65_000L))
+    assertEquals("1:01:05", ShareHelper.formatDuration(3_665_000L))
   }
 }

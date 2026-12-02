@@ -10,6 +10,7 @@ import com.example.data.DevicePhoto
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 object ShareHelper {
 
@@ -17,17 +18,18 @@ object ShareHelper {
         if (photos.isEmpty()) return
 
         if (photos.size == 1) {
-            shareSinglePhoto(context, photos.first())
+            shareSingleMedia(context, photos.first())
         } else {
-            shareMultiplePhotos(context, photos)
+            shareMultipleMedia(context, photos)
         }
     }
 
-    private fun shareSinglePhoto(context: Context, photo: DevicePhoto) {
+    private fun shareSingleMedia(context: Context, media: DevicePhoto) {
+        val defaultMime = if (media.isVideo) "video/*" else "image/*"
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = photo.mimeType.ifBlank { "image/*" }
-            putExtra(Intent.EXTRA_STREAM, photo.contentUri)
-            clipData = ClipData.newRawUri(photo.displayName, photo.contentUri)
+            type = media.mimeType.ifBlank { defaultMime }
+            putExtra(Intent.EXTRA_STREAM, media.contentUri)
+            clipData = ClipData.newRawUri(media.displayName, media.contentUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         launchChooser(
@@ -37,15 +39,26 @@ object ShareHelper {
         )
     }
 
-    private fun shareMultiplePhotos(context: Context, photos: List<DevicePhoto>) {
-        val uris = ArrayList(photos.map { it.contentUri })
-        val clipData = ClipData.newRawUri(photos.first().displayName, photos.first().contentUri).apply {
-            for (i in 1 until photos.size) {
-                addItem(ClipData.Item(photos[i].contentUri))
+    private fun shareMultipleMedia(context: Context, items: List<DevicePhoto>) {
+        val uris = ArrayList(items.map { it.contentUri })
+        val clipData = ClipData.newRawUri(items.first().displayName, items.first().contentUri).apply {
+            for (i in 1 until items.size) {
+                addItem(ClipData.Item(items[i].contentUri))
             }
         }
+        val hasImages = items.any { !it.isVideo }
+        val hasVideos = items.any { it.isVideo }
+        val mimeType = when {
+            hasImages && hasVideos -> "*/*"
+            hasVideos -> "video/*"
+            else -> "image/*"
+        }
+
         val sendIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-            type = "image/*"
+            type = mimeType
+            if (hasImages && hasVideos) {
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+            }
             putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
             this.clipData = clipData
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -53,7 +66,7 @@ object ShareHelper {
         launchChooser(
             context = context,
             intent = sendIntent,
-            title = context.getString(R.string.share_multiple_chooser_title, photos.size)
+            title = context.getString(R.string.share_multiple_chooser_title, items.size)
         )
     }
 
@@ -74,14 +87,27 @@ object ShareHelper {
 
     fun formatPhotoDate(seconds: Long): String {
         if (seconds <= 0L) return ""
-        val formatter = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
+        val formatter = SimpleDateFormat("d.M.yyyy", Locale.getDefault())
         return formatter.format(Date(seconds * 1000L))
     }
 
     fun formatPhotoDateTime(seconds: Long): String {
         if (seconds <= 0L) return ""
-        val formatter = SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.getDefault())
+        val formatter = SimpleDateFormat("d.M.yyyy • HH:mm", Locale.getDefault())
         return formatter.format(Date(seconds * 1000L))
+    }
+
+    fun formatDuration(durationMs: Long): String {
+        if (durationMs <= 0L) return ""
+        val totalSeconds = TimeUnit.MILLISECONDS.toSeconds(durationMs)
+        val hours = totalSeconds / 3600
+        val minutes = (totalSeconds % 3600) / 60
+        val seconds = totalSeconds % 60
+        return if (hours > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.US, "%d:%02d", minutes, seconds)
+        }
     }
 
     fun formatFileSize(context: Context, bytes: Long): String {

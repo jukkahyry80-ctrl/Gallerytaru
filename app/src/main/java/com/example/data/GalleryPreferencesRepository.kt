@@ -17,7 +17,7 @@ class GalleryPreferencesRepository(private val context: Context) {
 
     val previewMode: Flow<PreviewMode> = context.galleryDataStore.data.map { preferences ->
         val raw = preferences[previewModeKey]
-        PreviewMode.entries.firstOrNull { it.name == raw } ?: PreviewMode.GRID
+        PreviewMode.entries.firstOrNull { it.name == raw } ?: PreviewMode.MOSAIC
     }
 
     suspend fun setPreviewMode(mode: PreviewMode) {

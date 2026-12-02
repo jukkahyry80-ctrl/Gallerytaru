@@ -1,15 +1,18 @@
 package com.example.ui.components
 
+import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,10 +30,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,16 +45,22 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -63,12 +73,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.DevicePhoto
 import com.example.ui.theme.ViewerBackdrop
+import com.example.util.GalleryImageLoader
 import com.example.util.ShareHelper
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,14 +114,23 @@ fun FullscreenViewerOverlay(
     ) {
         HorizontalPager(
             state = pagerState,
-            key = { index -> photos[index].id },
+            key = { index -> photos[index].uniqueKey },
             modifier = Modifier.fillMaxSize()
         ) { pageIndex ->
-            val photo = photos[pageIndex]
-            ZoomablePhotoPage(
-                photo = photo,
-                onTap = { chromeVisible = !chromeVisible }
-            )
+            val media = photos[pageIndex]
+            if (media.isVideo) {
+                VideoPlayerPage(
+                    media = media,
+                    isActivePage = pagerState.currentPage == pageIndex,
+                    chromeVisible = chromeVisible,
+                    onTap = { chromeVisible = !chromeVisible }
+                )
+            } else {
+                ZoomablePhotoPage(
+                    photo = media,
+                    onTap = { chromeVisible = !chromeVisible }
+                )
+            }
         }
 
         // Top bar chrome
@@ -277,6 +299,19 @@ fun FullscreenViewerOverlay(
                     label = stringResource(R.string.detail_filename),
                     value = currentPhoto.displayName
                 )
+                DetailRow(
+                    label = stringResource(R.string.detail_type),
+                    value = stringResource(
+                        if (currentPhoto.isVideo) R.string.detail_type_video
+                        else R.string.detail_type_photo
+                    )
+                )
+                if (currentPhoto.isVideo && currentPhoto.durationMs > 0L) {
+                    DetailRow(
+                        label = stringResource(R.string.detail_duration),
+                        value = ShareHelper.formatDuration(currentPhoto.durationMs)
+                    )
+                }
                 if (currentPhoto.width > 0 && currentPhoto.height > 0) {
                     DetailRow(
                         label = stringResource(R.string.detail_dimensions),
@@ -310,18 +345,175 @@ fun FullscreenViewerOverlay(
 }
 
 @Composable
+private fun VideoPlayerPage(
+    media: DevicePhoto,
+    isActivePage: Boolean,
+    chromeVisible: Boolean,
+    onTap: () -> Unit
+) {
+    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+    var isPlaying by remember(media.uniqueKey) { mutableStateOf(false) }
+    var isPrepared by remember(media.uniqueKey) { mutableStateOf(false) }
+    var durationMs by remember(media.uniqueKey) { mutableLongStateOf(media.durationMs) }
+    var positionMs by remember(media.uniqueKey) { mutableLongStateOf(0L) }
+
+    LaunchedEffect(isActivePage) {
+        val view = videoViewRef
+        if (!isActivePage && view != null && view.isPlaying) {
+            view.pause()
+            isPlaying = false
+        }
+    }
+
+    LaunchedEffect(isPlaying, isActivePage) {
+        while (isPlaying && isActivePage) {
+            val view = videoViewRef
+            if (view != null) {
+                positionMs = view.currentPosition.toLong()
+                if (view.duration > 0) {
+                    durationMs = view.duration.toLong()
+                }
+                if (!view.isPlaying) {
+                    isPlaying = false
+                }
+            }
+            delay(250L)
+        }
+    }
+
+    DisposableEffect(media.uniqueKey) {
+        onDispose {
+            runCatching { videoViewRef?.stopPlayback() }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onTap
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                VideoView(ctx).apply {
+                    setVideoURI(media.contentUri)
+                    setOnPreparedListener { mp ->
+                        isPrepared = true
+                        durationMs = mp.duration.toLong().coerceAtLeast(media.durationMs)
+                        mp.isLooping = false
+                        if (isActivePage) {
+                            start()
+                            isPlaying = true
+                        } else {
+                            seekTo(1)
+                        }
+                    }
+                    setOnCompletionListener {
+                        isPlaying = false
+                        positionMs = durationMs
+                    }
+                    videoViewRef = this
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        AnimatedVisibility(
+            visible = chromeVisible || !isPlaying,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.58f))
+                    .clickable {
+                        val view = videoViewRef ?: return@clickable
+                        if (!isPrepared) return@clickable
+                        if (view.isPlaying) {
+                            view.pause()
+                            isPlaying = false
+                        } else {
+                            if (positionMs >= durationMs && durationMs > 0L) {
+                                view.seekTo(0)
+                                positionMs = 0L
+                            }
+                            view.start()
+                            isPlaying = true
+                        }
+                    }
+                    .testTag("video_play_pause_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = stringResource(
+                        if (isPlaying) R.string.video_pause else R.string.video_play
+                    ),
+                    tint = Color.White,
+                    modifier = Modifier.size(40.dp)
+                )
+            }
+        }
+
+        if (chromeVisible && durationMs > 0L) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 78.dp)
+                    .fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = ShareHelper.formatDuration(positionMs).ifBlank { "0:00" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White
+                )
+                Slider(
+                    value = positionMs.coerceIn(0L, durationMs).toFloat(),
+                    onValueChange = { newValue ->
+                        val target = newValue.toLong()
+                        positionMs = target
+                        videoViewRef?.seekTo(target.toInt())
+                    },
+                    valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.35f)
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = ShareHelper.formatDuration(durationMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ZoomablePhotoPage(
     photo: DevicePhoto,
     onTap: () -> Unit
 ) {
     val context = LocalContext.current
-    var scale by remember(photo.id) { mutableFloatStateOf(1f) }
-    var offset by remember(photo.id) { mutableStateOf(Offset.Zero) }
+    var scale by remember(photo.uniqueKey) { mutableFloatStateOf(1f) }
+    var offset by remember(photo.uniqueKey) { mutableStateOf(Offset.Zero) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(photo.id) {
+            .pointerInput(photo.uniqueKey) {
                 detectTapGestures(
                     onTap = { onTap() },
                     onDoubleTap = {
@@ -334,7 +526,7 @@ private fun ZoomablePhotoPage(
                     }
                 )
             }
-            .pointerInput(photo.id) {
+            .pointerInput(photo.uniqueKey) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     do {
@@ -372,6 +564,7 @@ private fun ZoomablePhotoPage(
                 .data(photo.contentUri)
                 .crossfade(true)
                 .build(),
+            imageLoader = GalleryImageLoader.get(context),
             contentDescription = photo.displayName,
             contentScale = ContentScale.Fit,
             modifier = Modifier

@@ -1,50 +1,63 @@
 <resources>
-    <string name="app_name">Gallery</string>
+    <string name="app_name">Galleria</string>
 
     <!-- Header & Counts -->
-    <string name="gallery_title">Photos</string>
-    <string name="photo_count_single">1 photo</string>
-    <string name="photo_count_plural">%1$d photos</string>
-    <string name="selected_count">%1$d selected</string>
+    <string name="gallery_title">Galleria</string>
+    <string name="media_count_photos_only_single">1 kuva</string>
+    <string name="media_count_photos_only_plural">%1$d kuvaa</string>
+    <string name="media_count_videos_only_single">1 video</string>
+    <string name="media_count_videos_only_plural">%1$d videota</string>
+    <string name="media_count_mixed">%1$d kuvaa • %2$d videota</string>
+    <string name="selected_count">%1$d valittu</string>
 
     <!-- Preview Modes -->
-    <string name="preview_mode_label">Preview mode</string>
-    <string name="preview_mode_grid">Grid</string>
-    <string name="preview_mode_masonry">Mosaic</string>
-    <string name="preview_mode_cards">Cards</string>
-    <string name="preview_mode_filmstrip">Filmstrip</string>
+    <string name="preview_mode_label">Esikatselutila</string>
+    <string name="preview_mode_grid">Ruudukko</string>
+    <string name="preview_mode_masonry">Mosaiikki</string>
+    <string name="preview_mode_cards">Kortit</string>
+    <string name="preview_mode_filmstrip">Filminauha</string>
 
     <!-- Actions & Sharing -->
-    <string name="action_share">Share</string>
-    <string name="action_share_count">Share (%1$d)</string>
-    <string name="share_chooser_title">Share photo</string>
-    <string name="share_multiple_chooser_title">Share %1$d photos</string>
-    <string name="action_select">Select</string>
-    <string name="action_select_all">Select all</string>
-    <string name="action_clear_selection">Clear selection</string>
-    <string name="action_close">Close</string>
-    <string name="action_info">Photo details</string>
-    <string name="action_refresh">Refresh</string>
+    <string name="action_share">Jaa</string>
+    <string name="action_share_count">Jaa (%1$d)</string>
+    <string name="share_chooser_title">Jaa tiedosto</string>
+    <string name="share_multiple_chooser_title">Jaa %1$d tiedostoa</string>
+    <string name="action_select">Valitse</string>
+    <string name="action_select_all">Valitse kaikki</string>
+    <string name="action_clear_selection">Tyhjennä valinta</string>
+    <string name="action_close">Sulje</string>
+    <string name="action_info">Tiedoston tiedot</string>
+    <string name="action_refresh">Päivitä</string>
+    <string name="select_items_to_share_hint">Valitse ensin jaettavat kuvat tai videot</string>
+
+    <!-- Video Playback -->
+    <string name="video_badge_label">Video</string>
+    <string name="video_play">Toista video</string>
+    <string name="video_pause">Keskeytä video</string>
 
     <!-- Permissions & Empty States -->
-    <string name="permission_title">View your photos</string>
-    <string name="permission_body">Allow photo access to browse all pictures on your device in one clean view, switch preview modes, and share instantly.</string>
-    <string name="permission_grant_button">Allow Photo Access</string>
-    <string name="permission_settings_button">Open App Settings</string>
-    <string name="permission_pick_button">Pick Photos Without Access</string>
-    <string name="partial_access_banner">Showing selected device photos</string>
-    <string name="partial_access_manage">Manage</string>
+    <string name="permission_title">Kaikki kuvat ja videot yhdessä paikassa</string>
+    <string name="permission_body">Salli pääsy laitteen kuviin ja videoihin, niin näet kameran otokset, WhatsApp-tiedostot, lataukset ja muut kansiot samassa näkymässä.</string>
+    <string name="permission_grant_button">Salli pääsy kuviin ja videoihin</string>
+    <string name="permission_settings_button">Avaa sovelluksen asetukset</string>
+    <string name="permission_pick_button">Valitse tiedostoja ilman lupaa</string>
+    <string name="partial_access_banner">Näytetään vain sallitut laitteen tiedostot</string>
+    <string name="partial_access_manage">Hallitse</string>
 
-    <string name="empty_gallery_title">No pictures found</string>
-    <string name="empty_gallery_body">Pictures saved or captured on your device will appear here automatically.</string>
-    <string name="empty_gallery_pick">Choose Photos</string>
+    <string name="empty_gallery_title">Ei kuvia tai videoita</string>
+    <string name="empty_gallery_body">Laitteelle tallennetut, ladatut, WhatsAppista saadut ja itse otetut kuvat sekä videot näkyvät täällä automaattisesti.</string>
+    <string name="empty_gallery_pick">Valitse tiedostoja</string>
 
-    <!-- Photo Details -->
-    <string name="detail_filename">File name</string>
-    <string name="detail_dimensions">Dimensions</string>
-    <string name="detail_size">File size</string>
-    <string name="detail_date">Date</string>
-    <string name="detail_folder">Folder</string>
-    <string name="detail_unknown">Unknown</string>
-    <string name="share_error_message">Unable to share the selected photo.</string>
+    <!-- Media Details -->
+    <string name="detail_filename">Tiedostonimi</string>
+    <string name="detail_type">Tyyppi</string>
+    <string name="detail_type_photo">Kuva</string>
+    <string name="detail_type_video">Video</string>
+    <string name="detail_duration">Kesto</string>
+    <string name="detail_dimensions">Tarkkuus</string>
+    <string name="detail_size">Tiedostokoko</string>
+    <string name="detail_date">Päivämäärä</string>
+    <string name="detail_folder">Kansio</string>
+    <string name="detail_unknown">Tuntematon</string>
+    <string name="share_error_message">Valitun tiedoston jakaminen epäonnistui.</string>
 </resources>

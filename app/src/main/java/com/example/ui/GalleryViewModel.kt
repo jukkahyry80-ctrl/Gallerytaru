@@ -74,15 +74,15 @@ class GalleryViewModel(
 
         _uiState.update { it.copy(isLoading = true) }
         observationJob = viewModelScope.launch {
-            photoRepository.observeDevicePhotos().collect { photos ->
+            photoRepository.observeDevicePhotos().collect { mediaList ->
                 _uiState.update { state ->
-                    val validIds = photos.mapTo(HashSet(photos.size)) { it.id }
-                    val prunedSelection = state.selectedPhotoIds.intersect(validIds)
-                    val clampedFilmstrip = if (photos.isEmpty()) 0 else state.activeFilmstripIndex.coerceIn(0, photos.lastIndex)
+                    val validKeys = mediaList.mapTo(HashSet(mediaList.size)) { it.uniqueKey }
+                    val prunedSelection = state.selectedPhotoKeys.intersect(validKeys)
+                    val clampedFilmstrip = if (mediaList.isEmpty()) 0 else state.activeFilmstripIndex.coerceIn(0, mediaList.lastIndex)
                     state.copy(
                         isLoading = false,
-                        devicePhotos = photos,
-                        selectedPhotoIds = prunedSelection,
+                        devicePhotos = mediaList,
+                        selectedPhotoKeys = prunedSelection,
                         isSelectionMode = state.isSelectionMode && prunedSelection.isNotEmpty(),
                         activeFilmstripIndex = clampedFilmstrip
                     )
@@ -100,26 +100,26 @@ class GalleryViewModel(
 
     fun onPhotoTapped(index: Int) {
         val state = _uiState.value
-        val photos = state.displayedPhotos
-        if (index !in photos.indices) return
+        val mediaList = state.displayedPhotos
+        if (index !in mediaList.indices) return
 
         if (state.isSelectionMode) {
-            togglePhotoSelection(photos[index].id)
+            togglePhotoSelection(mediaList[index].uniqueKey)
         } else {
             _uiState.update { it.copy(viewerPhotoIndex = index, showPhotoDetailsSheet = false) }
         }
     }
 
-    fun onPhotoLongPressed(photoId: Long) {
+    fun onPhotoLongPressed(mediaKey: String) {
         _uiState.update { state ->
-            val updated = if (photoId in state.selectedPhotoIds) {
-                state.selectedPhotoIds - photoId
+            val updated = if (mediaKey in state.selectedPhotoKeys) {
+                state.selectedPhotoKeys - mediaKey
             } else {
-                state.selectedPhotoIds + photoId
+                state.selectedPhotoKeys + mediaKey
             }
             state.copy(
                 isSelectionMode = updated.isNotEmpty(),
-                selectedPhotoIds = updated
+                selectedPhotoKeys = updated
             )
         }
     }
@@ -128,37 +128,37 @@ class GalleryViewModel(
         _uiState.update { it.copy(isSelectionMode = true) }
     }
 
-    fun togglePhotoSelection(photoId: Long) {
+    fun togglePhotoSelection(mediaKey: String) {
         _uiState.update { state ->
-            val updated = if (photoId in state.selectedPhotoIds) {
-                state.selectedPhotoIds - photoId
+            val updated = if (mediaKey in state.selectedPhotoKeys) {
+                state.selectedPhotoKeys - mediaKey
             } else {
-                state.selectedPhotoIds + photoId
+                state.selectedPhotoKeys + mediaKey
             }
-            state.copy(selectedPhotoIds = updated)
+            state.copy(selectedPhotoKeys = updated)
         }
     }
 
     fun selectAllPhotos() {
         _uiState.update { state ->
-            val allIds = state.displayedPhotos.mapTo(HashSet()) { it.id }
-            state.copy(isSelectionMode = allIds.isNotEmpty(), selectedPhotoIds = allIds)
+            val allKeys = state.displayedPhotos.mapTo(HashSet()) { it.uniqueKey }
+            state.copy(isSelectionMode = allKeys.isNotEmpty(), selectedPhotoKeys = allKeys)
         }
     }
 
     fun clearSelection() {
-        _uiState.update { it.copy(isSelectionMode = false, selectedPhotoIds = emptySet()) }
+        _uiState.update { it.copy(isSelectionMode = false, selectedPhotoKeys = emptySet()) }
     }
 
     fun setActiveFilmstripIndex(index: Int) {
-        val photos = _uiState.value.displayedPhotos
-        if (photos.isEmpty()) return
-        _uiState.update { it.copy(activeFilmstripIndex = index.coerceIn(0, photos.lastIndex)) }
+        val mediaList = _uiState.value.displayedPhotos
+        if (mediaList.isEmpty()) return
+        _uiState.update { it.copy(activeFilmstripIndex = index.coerceIn(0, mediaList.lastIndex)) }
     }
 
     fun openViewer(index: Int) {
-        val photos = _uiState.value.displayedPhotos
-        if (index !in photos.indices) return
+        val mediaList = _uiState.value.displayedPhotos
+        if (index !in mediaList.indices) return
         _uiState.update { it.copy(viewerPhotoIndex = index, showPhotoDetailsSheet = false) }
     }
 

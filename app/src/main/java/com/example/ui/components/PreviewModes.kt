@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -68,16 +69,17 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.DevicePhoto
+import com.example.util.GalleryImageLoader
 import com.example.util.ShareHelper
 
 @Composable
 fun GridGalleryView(
     photos: List<DevicePhoto>,
     isSelectionMode: Boolean,
-    selectedPhotoIds: Set<Long>,
+    selectedPhotoKeys: Set<String>,
     bottomPadding: androidx.compose.ui.unit.Dp,
     onPhotoClick: (Int) -> Unit,
-    onPhotoLongClick: (Long) -> Unit,
+    onPhotoLongClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -103,16 +105,16 @@ fun GridGalleryView(
         ) {
             gridItemsIndexed(
                 items = photos,
-                key = { _, photo -> photo.id }
+                key = { _, photo -> photo.uniqueKey }
             ) { index, photo ->
-                val isSelected = photo.id in selectedPhotoIds
+                val isSelected = photo.uniqueKey in selectedPhotoKeys
                 PhotoThumbnailTile(
                     photo = photo,
                     aspectRatio = 1f,
                     isSelectionMode = isSelectionMode,
                     isSelected = isSelected,
                     onClick = { onPhotoClick(index) },
-                    onLongClick = { onPhotoLongClick(photo.id) },
+                    onLongClick = { onPhotoLongClick(photo.uniqueKey) },
                     modifier = Modifier.testTag("grid_photo_$index")
                 )
             }
@@ -124,10 +126,10 @@ fun GridGalleryView(
 fun MosaicGalleryView(
     photos: List<DevicePhoto>,
     isSelectionMode: Boolean,
-    selectedPhotoIds: Set<Long>,
+    selectedPhotoKeys: Set<String>,
     bottomPadding: androidx.compose.ui.unit.Dp,
     onPhotoClick: (Int) -> Unit,
-    onPhotoLongClick: (Long) -> Unit,
+    onPhotoLongClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -153,9 +155,9 @@ fun MosaicGalleryView(
         ) {
             staggeredItemsIndexed(
                 items = photos,
-                key = { _, photo -> photo.id }
+                key = { _, photo -> photo.uniqueKey }
             ) { index, photo ->
-                val isSelected = photo.id in selectedPhotoIds
+                val isSelected = photo.uniqueKey in selectedPhotoKeys
                 PhotoThumbnailTile(
                     photo = photo,
                     aspectRatio = photo.aspectRatio,
@@ -163,7 +165,7 @@ fun MosaicGalleryView(
                     isSelected = isSelected,
                     cornerRadius = 14.dp,
                     onClick = { onPhotoClick(index) },
-                    onLongClick = { onPhotoLongClick(photo.id) },
+                    onLongClick = { onPhotoLongClick(photo.uniqueKey) },
                     modifier = Modifier.testTag("mosaic_photo_$index")
                 )
             }
@@ -175,10 +177,10 @@ fun MosaicGalleryView(
 fun CardsGalleryView(
     photos: List<DevicePhoto>,
     isSelectionMode: Boolean,
-    selectedPhotoIds: Set<Long>,
+    selectedPhotoKeys: Set<String>,
     bottomPadding: androidx.compose.ui.unit.Dp,
     onPhotoClick: (Int) -> Unit,
-    onPhotoLongClick: (Long) -> Unit,
+    onPhotoLongClick: (String) -> Unit,
     onSharePhoto: (DevicePhoto) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -197,15 +199,15 @@ fun CardsGalleryView(
     ) {
         listItemsIndexed(
             items = photos,
-            key = { _, photo -> photo.id }
+            key = { _, photo -> photo.uniqueKey }
         ) { index, photo ->
-            val isSelected = photo.id in selectedPhotoIds
+            val isSelected = photo.uniqueKey in selectedPhotoKeys
             PhotoFeedCard(
                 photo = photo,
                 isSelectionMode = isSelectionMode,
                 isSelected = isSelected,
                 onClick = { onPhotoClick(index) },
-                onLongClick = { onPhotoLongClick(photo.id) },
+                onLongClick = { onPhotoLongClick(photo.uniqueKey) },
                 onShareClick = { onSharePhoto(photo) },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -221,11 +223,11 @@ fun FilmstripGalleryView(
     photos: List<DevicePhoto>,
     activeIndex: Int,
     isSelectionMode: Boolean,
-    selectedPhotoIds: Set<Long>,
+    selectedPhotoKeys: Set<String>,
     bottomPadding: androidx.compose.ui.unit.Dp,
     onSelectFilmstripIndex: (Int) -> Unit,
     onOpenHeroFullscreen: (Int) -> Unit,
-    onPhotoLongClick: (Long) -> Unit,
+    onPhotoLongClick: (String) -> Unit,
     onSharePhoto: (DevicePhoto) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -283,12 +285,31 @@ fun FilmstripGalleryView(
                                 .data(activePhoto.contentUri)
                                 .crossfade(true)
                                 .build(),
+                            imageLoader = GalleryImageLoader.get(context),
                             contentDescription = activePhoto.displayName,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(MaterialTheme.colorScheme.surfaceContainer)
                         )
+
+                        if (activePhoto.isVideo) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.6f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = stringResource(R.string.video_play),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
+                        }
 
                         // Subtle bottom gradient scrim with title & Share CTA
                         Box(
@@ -319,11 +340,16 @@ fun FilmstripGalleryView(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     val dateText = ShareHelper.formatPhotoDate(activePhoto.dateModifiedSeconds)
+                                    val durationText = ShareHelper.formatDuration(activePhoto.durationMs)
                                     val metaParts = buildList {
-                                        if (dateText.isNotBlank()) add(dateText)
-                                        if (activePhoto.width > 0 && activePhoto.height > 0) {
-                                            add("${activePhoto.width}×${activePhoto.height}")
+                                        if (activePhoto.isVideo) {
+                                            add(
+                                                if (durationText.isNotBlank()) durationText
+                                                else stringResource(R.string.video_badge_label)
+                                            )
                                         }
+                                        if (dateText.isNotBlank()) add(dateText)
+                                        if (activePhoto.bucketName.isNotBlank()) add(activePhoto.bucketName)
                                     }.joinToString(" • ")
                                     if (metaParts.isNotBlank()) {
                                         Text(
@@ -374,10 +400,10 @@ fun FilmstripGalleryView(
             ) {
                 listItemsIndexed(
                     items = photos,
-                    key = { _, photo -> photo.id }
+                    key = { _, photo -> photo.uniqueKey }
                 ) { index, photo ->
                     val isCurrent = index == safeIndex
-                    val isSelected = photo.id in selectedPhotoIds
+                    val isSelected = photo.uniqueKey in selectedPhotoKeys
                     FilmstripThumbnail(
                         photo = photo,
                         isCurrent = isCurrent,
@@ -385,12 +411,12 @@ fun FilmstripGalleryView(
                         isSelected = isSelected,
                         onClick = {
                             if (isSelectionMode) {
-                                onPhotoLongClick(photo.id)
+                                onPhotoLongClick(photo.uniqueKey)
                             } else {
                                 onSelectFilmstripIndex(index)
                             }
                         },
-                        onLongClick = { onPhotoLongClick(photo.id) },
+                        onLongClick = { onPhotoLongClick(photo.uniqueKey) },
                         modifier = Modifier.testTag("filmstrip_thumb_$index")
                     )
                 }
@@ -441,10 +467,20 @@ private fun PhotoThumbnailTile(
                 .data(photo.contentUri)
                 .crossfade(true)
                 .build(),
+            imageLoader = GalleryImageLoader.get(context),
             contentDescription = photo.displayName,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
+
+        if (photo.isVideo) {
+            VideoDurationBadge(
+                durationMs = photo.durationMs,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+            )
+        }
 
         AnimatedVisibility(
             visible = isSelectionMode,
@@ -504,10 +540,36 @@ private fun PhotoFeedCard(
                         .data(photo.contentUri)
                         .crossfade(true)
                         .build(),
+                    imageLoader = GalleryImageLoader.get(context),
                     contentDescription = photo.displayName,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+
+                if (photo.isVideo) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.58f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(R.string.video_play),
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+
+                    VideoDurationBadge(
+                        durationMs = photo.durationMs,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(12.dp)
+                    )
+                }
 
                 Box(
                     modifier = Modifier
@@ -565,7 +627,7 @@ private fun PhotoFeedCard(
                     shape = RoundedCornerShape(22.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .testTag("card_share_button_${photo.id}")
+                        .testTag("card_share_button_${photo.uniqueKey}")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Share,
@@ -622,10 +684,29 @@ private fun FilmstripThumbnail(
                 .data(photo.contentUri)
                 .crossfade(true)
                 .build(),
+            imageLoader = GalleryImageLoader.get(context),
             contentDescription = photo.displayName,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
+
+        if (photo.isVideo) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = stringResource(R.string.video_badge_label),
+                    tint = Color.White,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+        }
 
         if (isSelectionMode) {
             Box(
@@ -636,6 +717,34 @@ private fun FilmstripThumbnail(
                 SelectionIndicatorBadge(isSelected = isSelected)
             }
         }
+    }
+}
+
+@Composable
+private fun VideoDurationBadge(
+    durationMs: Long,
+    modifier: Modifier = Modifier
+) {
+    val durationText = ShareHelper.formatDuration(durationMs)
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.Black.copy(alpha = 0.68f))
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.PlayArrow,
+            contentDescription = stringResource(R.string.video_badge_label),
+            tint = Color.White,
+            modifier = Modifier.size(13.dp)
+        )
+        Text(
+            text = if (durationText.isNotBlank()) durationText else stringResource(R.string.video_badge_label),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White
+        )
     }
 }
 

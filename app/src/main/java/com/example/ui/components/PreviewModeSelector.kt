@@ -56,20 +56,20 @@ fun PreviewModeSelector(
         verticalAlignment = Alignment.CenterVertically
     ) {
         PreviewModeChip(
-            mode = PreviewMode.GRID,
-            label = stringResource(R.string.preview_mode_grid),
-            icon = Icons.Rounded.GridView,
-            isSelected = selectedMode == PreviewMode.GRID,
-            onClick = { onModeSelected(PreviewMode.GRID) },
-            testTag = "preview_mode_grid"
-        )
-        PreviewModeChip(
             mode = PreviewMode.MOSAIC,
             label = stringResource(R.string.preview_mode_masonry),
             icon = Icons.Rounded.Dashboard,
             isSelected = selectedMode == PreviewMode.MOSAIC,
             onClick = { onModeSelected(PreviewMode.MOSAIC) },
             testTag = "preview_mode_mosaic"
+        )
+        PreviewModeChip(
+            mode = PreviewMode.GRID,
+            label = stringResource(R.string.preview_mode_grid),
+            icon = Icons.Rounded.GridView,
+            isSelected = selectedMode == PreviewMode.GRID,
+            onClick = { onModeSelected(PreviewMode.GRID) },
+            testTag = "preview_mode_grid"
         )
         PreviewModeChip(
             mode = PreviewMode.CARDS,

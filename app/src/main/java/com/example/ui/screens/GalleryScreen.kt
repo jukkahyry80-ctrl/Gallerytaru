@@ -36,6 +36,8 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -43,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +75,7 @@ import com.example.ui.components.PartialAccessBanner
 import com.example.ui.components.PermissionRequestView
 import com.example.ui.components.PreviewModeSelector
 import com.example.util.ShareHelper
+import kotlinx.coroutines.launch
 
 @Composable
 fun GalleryScreen(
@@ -81,6 +85,8 @@ fun GalleryScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val activity = context as? Activity
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
     var hasPromptedOnce by remember { mutableStateOf(false) }
 
@@ -97,7 +103,7 @@ fun GalleryScreen(
         viewModel.onPickedFallbackPhotos(uris)
     }
 
-    // Request photo access automatically on initial launch if not yet granted
+    // Request photo and video access automatically on initial launch if not yet granted
     LaunchedEffect(Unit) {
         if (uiState.permissionState == GalleryPermissionState.DENIED && !hasPromptedOnce) {
             hasPromptedOnce = true
@@ -105,7 +111,7 @@ fun GalleryScreen(
         }
     }
 
-    // Refresh photos and permissions when returning from Settings or another app
+    // Refresh media and permissions when returning from Settings or another app
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -123,7 +129,10 @@ fun GalleryScreen(
         viewModel.clearSelection()
     }
 
-    val photos = uiState.displayedPhotos
+    val mediaList = uiState.displayedPhotos
+    val photoCount = remember(mediaList) { mediaList.count { !it.isVideo } }
+    val videoCount = remember(mediaList) { mediaList.count { it.isVideo } }
+
     val shouldOpenSettings = remember(uiState.permissionState, hasPromptedOnce, activity) {
         uiState.permissionState == GalleryPermissionState.DENIED &&
             hasPromptedOnce &&
@@ -137,39 +146,53 @@ fun GalleryScreen(
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
                 ) {
-                    val activeFilmPhoto = photos.getOrNull(uiState.activeFilmstripIndex)
+                    val activeFilmMedia = mediaList.getOrNull(uiState.activeFilmstripIndex)
+                    val selectHint = stringResource(R.string.select_items_to_share_hint)
                     GalleryTopBar(
-                        totalCount = photos.size,
+                        photoCount = photoCount,
+                        videoCount = videoCount,
                         isSelectionMode = uiState.isSelectionMode,
-                        selectedCount = uiState.selectedPhotoIds.size,
-                        showDirectShare = uiState.selectedMode == PreviewMode.FILMSTRIP && activeFilmPhoto != null,
+                        selectedCount = uiState.selectedPhotoKeys.size,
                         onSelectModeClick = { viewModel.enterSelectionMode() },
                         onSelectAllClick = { viewModel.selectAllPhotos() },
                         onClearSelectionClick = { viewModel.clearSelection() },
-                        onShareSelectedClick = {
-                            if (uiState.isSelectionMode) {
-                                ShareHelper.sharePhotos(context, uiState.selectedPhotos)
-                            } else if (activeFilmPhoto != null) {
-                                ShareHelper.sharePhotos(context, listOf(activeFilmPhoto))
+                        onTopBarShareClick = {
+                            when {
+                                uiState.isSelectionMode -> {
+                                    ShareHelper.sharePhotos(context, uiState.selectedPhotos)
+                                }
+                                uiState.selectedMode == PreviewMode.FILMSTRIP && activeFilmMedia != null -> {
+                                    ShareHelper.sharePhotos(context, listOf(activeFilmMedia))
+                                }
+                                mediaList.size == 1 -> {
+                                    ShareHelper.sharePhotos(context, mediaList)
+                                }
+                                mediaList.isNotEmpty() -> {
+                                    viewModel.enterSelectionMode()
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(selectHint)
+                                    }
+                                }
                             }
                         },
                         onRefreshClick = { viewModel.refreshPermissionAndPhotos() }
                     )
 
-                    if (photos.isNotEmpty()) {
+                    if (mediaList.isNotEmpty()) {
                         PreviewModeSelector(
                             selectedMode = uiState.selectedMode,
                             onModeSelected = { mode -> viewModel.onPreviewModeSelected(mode) }
                         )
                     }
 
-                    if (uiState.permissionState == GalleryPermissionState.PARTIAL_ACCESS && photos.isNotEmpty()) {
+                    if (uiState.permissionState == GalleryPermissionState.PARTIAL_ACCESS && mediaList.isNotEmpty()) {
                         PartialAccessBanner(
                             onManageAccessClick = {
                                 permissionLauncher.launch(GalleryPermissions.requiredPermissions())
@@ -196,7 +219,7 @@ fun GalleryScreen(
                         }
                     }
 
-                    uiState.permissionState == GalleryPermissionState.DENIED && photos.isEmpty() -> {
+                    uiState.permissionState == GalleryPermissionState.DENIED && mediaList.isEmpty() -> {
                         PermissionRequestView(
                             shouldOpenSettings = shouldOpenSettings,
                             onRequestPermission = {
@@ -211,18 +234,18 @@ fun GalleryScreen(
                             },
                             onPickPhotosFallback = {
                                 photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                                 )
                             },
                             modifier = Modifier.navigationBarsPadding()
                         )
                     }
 
-                    photos.isEmpty() -> {
+                    mediaList.isEmpty() -> {
                         EmptyGalleryView(
                             onPickPhotos = {
                                 photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                                 )
                             },
                             onRefresh = { viewModel.refreshPermissionAndPhotos() },
@@ -232,7 +255,7 @@ fun GalleryScreen(
 
                     else -> {
                         val bottomContentPad = innerPadding.calculateBottomPadding() +
-                            if (uiState.isSelectionMode && uiState.selectedPhotoIds.isNotEmpty()) 84.dp else 0.dp
+                            if (uiState.isSelectionMode && uiState.selectedPhotoKeys.isNotEmpty()) 84.dp else 0.dp
 
                         AnimatedContent(
                             targetState = uiState.selectedMode,
@@ -242,46 +265,46 @@ fun GalleryScreen(
                             when (mode) {
                                 PreviewMode.GRID -> {
                                     GridGalleryView(
-                                        photos = photos,
+                                        photos = mediaList,
                                         isSelectionMode = uiState.isSelectionMode,
-                                        selectedPhotoIds = uiState.selectedPhotoIds,
+                                        selectedPhotoKeys = uiState.selectedPhotoKeys,
                                         bottomPadding = bottomContentPad,
                                         onPhotoClick = { index -> viewModel.onPhotoTapped(index) },
-                                        onPhotoLongClick = { id -> viewModel.onPhotoLongPressed(id) }
+                                        onPhotoLongClick = { key -> viewModel.onPhotoLongPressed(key) }
                                     )
                                 }
 
                                 PreviewMode.MOSAIC -> {
                                     MosaicGalleryView(
-                                        photos = photos,
+                                        photos = mediaList,
                                         isSelectionMode = uiState.isSelectionMode,
-                                        selectedPhotoIds = uiState.selectedPhotoIds,
+                                        selectedPhotoKeys = uiState.selectedPhotoKeys,
                                         bottomPadding = bottomContentPad,
                                         onPhotoClick = { index -> viewModel.onPhotoTapped(index) },
-                                        onPhotoLongClick = { id -> viewModel.onPhotoLongPressed(id) }
+                                        onPhotoLongClick = { key -> viewModel.onPhotoLongPressed(key) }
                                     )
                                 }
 
                                 PreviewMode.CARDS -> {
                                     CardsGalleryView(
-                                        photos = photos,
+                                        photos = mediaList,
                                         isSelectionMode = uiState.isSelectionMode,
-                                        selectedPhotoIds = uiState.selectedPhotoIds,
+                                        selectedPhotoKeys = uiState.selectedPhotoKeys,
                                         bottomPadding = bottomContentPad,
                                         onPhotoClick = { index -> viewModel.onPhotoTapped(index) },
-                                        onPhotoLongClick = { id -> viewModel.onPhotoLongPressed(id) },
-                                        onSharePhoto = { photo ->
-                                            ShareHelper.sharePhotos(context, listOf(photo))
+                                        onPhotoLongClick = { key -> viewModel.onPhotoLongPressed(key) },
+                                        onSharePhoto = { media ->
+                                            ShareHelper.sharePhotos(context, listOf(media))
                                         }
                                     )
                                 }
 
                                 PreviewMode.FILMSTRIP -> {
                                     FilmstripGalleryView(
-                                        photos = photos,
+                                        photos = mediaList,
                                         activeIndex = uiState.activeFilmstripIndex,
                                         isSelectionMode = uiState.isSelectionMode,
-                                        selectedPhotoIds = uiState.selectedPhotoIds,
+                                        selectedPhotoKeys = uiState.selectedPhotoKeys,
                                         bottomPadding = bottomContentPad,
                                         onSelectFilmstripIndex = { index ->
                                             viewModel.setActiveFilmstripIndex(index)
@@ -289,9 +312,9 @@ fun GalleryScreen(
                                         onOpenHeroFullscreen = { index ->
                                             viewModel.openViewer(index)
                                         },
-                                        onPhotoLongClick = { id -> viewModel.onPhotoLongPressed(id) },
-                                        onSharePhoto = { photo ->
-                                            ShareHelper.sharePhotos(context, listOf(photo))
+                                        onPhotoLongClick = { key -> viewModel.onPhotoLongPressed(key) },
+                                        onSharePhoto = { media ->
+                                            ShareHelper.sharePhotos(context, listOf(media))
                                         }
                                     )
                                 }
@@ -304,7 +327,7 @@ fun GalleryScreen(
 
         // Floating multi-select Share bar at the bottom
         AnimatedVisibility(
-            visible = uiState.isSelectionMode && uiState.selectedPhotoIds.isNotEmpty(),
+            visible = uiState.isSelectionMode && uiState.selectedPhotoKeys.isNotEmpty(),
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
             modifier = Modifier
@@ -330,27 +353,27 @@ fun GalleryScreen(
                 Text(
                     text = stringResource(
                         R.string.action_share_count,
-                        uiState.selectedPhotoIds.size
+                        uiState.selectedPhotoKeys.size
                     ),
                     style = MaterialTheme.typography.labelLarge
                 )
             }
         }
 
-        // Fullscreen swipeable photo lightbox overlay
+        // Fullscreen swipeable photo/video viewer overlay
         val viewerIndex = uiState.viewerPhotoIndex
         AnimatedVisibility(
-            visible = viewerIndex != null && photos.isNotEmpty(),
+            visible = viewerIndex != null && mediaList.isNotEmpty(),
             enter = fadeIn(),
             exit = fadeOut()
         ) {
-            if (viewerIndex != null && photos.isNotEmpty()) {
+            if (viewerIndex != null && mediaList.isNotEmpty()) {
                 FullscreenViewerOverlay(
-                    photos = photos,
+                    photos = mediaList,
                     initialIndex = viewerIndex,
                     showDetailsSheet = uiState.showPhotoDetailsSheet,
                     onToggleDetails = { show -> viewModel.setShowPhotoDetails(show) },
-                    onSharePhoto = { photo -> ShareHelper.sharePhotos(context, listOf(photo)) },
+                    onSharePhoto = { media -> ShareHelper.sharePhotos(context, listOf(media)) },
                     onDismiss = { viewModel.closeViewer() }
                 )
             }

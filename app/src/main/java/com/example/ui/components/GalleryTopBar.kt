@@ -29,7 +29,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,17 +36,19 @@ import com.example.R
 
 @Composable
 fun GalleryTopBar(
-    totalCount: Int,
+    photoCount: Int,
+    videoCount: Int,
     isSelectionMode: Boolean,
     selectedCount: Int,
-    showDirectShare: Boolean,
     onSelectModeClick: () -> Unit,
     onSelectAllClick: () -> Unit,
     onClearSelectionClick: () -> Unit,
-    onShareSelectedClick: () -> Unit,
+    onTopBarShareClick: () -> Unit,
     onRefreshClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val totalCount = photoCount + videoCount
+
     AnimatedContent(
         targetState = isSelectionMode,
         label = "top_bar_transition",
@@ -61,7 +62,10 @@ fun GalleryTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     IconButton(
                         onClick = onClearSelectionClick,
                         modifier = Modifier
@@ -100,7 +104,7 @@ fun GalleryTopBar(
                     }
 
                     Button(
-                        onClick = onShareSelectedClick,
+                        onClick = onTopBarShareClick,
                         enabled = selectedCount > 0,
                         shape = RoundedCornerShape(24.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -134,18 +138,29 @@ fun GalleryTopBar(
                     Text(
                         text = stringResource(R.string.gallery_title),
                         style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (totalCount > 0) {
-                        val countLabel = if (totalCount == 1) {
-                            stringResource(R.string.photo_count_single)
-                        } else {
-                            stringResource(R.string.photo_count_plural, totalCount)
+                        val countLabel = when {
+                            photoCount > 0 && videoCount > 0 ->
+                                stringResource(R.string.media_count_mixed, photoCount, videoCount)
+                            photoCount == 1 ->
+                                stringResource(R.string.media_count_photos_only_single)
+                            photoCount > 1 ->
+                                stringResource(R.string.media_count_photos_only_plural, photoCount)
+                            videoCount == 1 ->
+                                stringResource(R.string.media_count_videos_only_single)
+                            else ->
+                                stringResource(R.string.media_count_videos_only_plural, videoCount)
                         }
                         Text(
                             text = countLabel,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -153,7 +168,7 @@ fun GalleryTopBar(
                 if (totalCount > 0) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         IconButton(
                             onClick = onRefreshClick,
@@ -184,25 +199,27 @@ fun GalleryTopBar(
                             )
                         }
 
-                        if (showDirectShare) {
-                            Button(
-                                onClick = onShareSelectedClick,
-                                shape = RoundedCornerShape(24.dp),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("top_bar_share_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Share,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.action_share),
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
+                        Button(
+                            onClick = onTopBarShareClick,
+                            shape = RoundedCornerShape(24.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("top_bar_share_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_share),
+                                style = MaterialTheme.typography.labelLarge
+                            )
                         }
                     }
                 }

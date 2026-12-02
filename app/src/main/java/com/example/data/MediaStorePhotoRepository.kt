@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
 import android.database.ContentObserver
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -31,20 +32,25 @@ class MediaStorePhotoRepository(
         get() = context.contentResolver
 
     override suspend fun loadDevicePhotos(): List<DevicePhoto> = withContext(Dispatchers.IO) {
-        queryAllImages()
+        queryAllMedia()
     }
 
     override fun observeDevicePhotos(): Flow<List<DevicePhoto>> = callbackFlow {
-        trySend(queryAllImages())
+        trySend(queryAllMedia())
 
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
-                trySend(queryAllImages())
+                trySend(queryAllMedia())
             }
         }
 
         contentResolver.registerContentObserver(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            true,
+            observer
+        )
+        contentResolver.registerContentObserver(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
             true,
             observer
         )
@@ -56,7 +62,7 @@ class MediaStorePhotoRepository(
 
     override suspend fun resolvePickedUris(uris: List<Uri>): List<DevicePhoto> = withContext(Dispatchers.IO) {
         uris.mapIndexed { index, uri ->
-            var displayName = "Photo ${index + 1}"
+            var displayName = "Tiedosto ${index + 1}"
             var sizeBytes = 0L
             runCatching {
                 contentResolver.query(
@@ -79,6 +85,18 @@ class MediaStorePhotoRepository(
                 }
             }
             val mimeType = contentResolver.getType(uri) ?: "image/*"
+            val isVideo = mimeType.startsWith("video/")
+            var durationMs = 0L
+            if (isVideo) {
+                runCatching {
+                    MediaMetadataRetriever().use { retriever ->
+                        retriever.setDataSource(context, uri)
+                        durationMs = retriever.extractMetadata(
+                            MediaMetadataRetriever.METADATA_KEY_DURATION
+                        )?.toLongOrNull() ?: 0L
+                    }
+                }
+            }
             DevicePhoto(
                 id = uri.toString().hashCode().toLong(),
                 contentUri = uri,
@@ -88,9 +106,20 @@ class MediaStorePhotoRepository(
                 height = 0,
                 sizeBytes = sizeBytes,
                 mimeType = mimeType,
-                bucketName = ""
+                bucketName = "",
+                mediaType = if (isVideo) MediaType.VIDEO else MediaType.PHOTO,
+                durationMs = durationMs
             )
         }
+    }
+
+    private fun queryAllMedia(): List<DevicePhoto> {
+        val images = queryAllImages()
+        val videos = queryAllVideos()
+        return (images + videos).sortedWith(
+            compareByDescending<DevicePhoto> { it.dateModifiedSeconds }
+                .thenByDescending { it.id }
+        )
     }
 
     private fun queryAllImages(): List<DevicePhoto> {
@@ -156,13 +185,15 @@ class MediaStorePhotoRepository(
                         DevicePhoto(
                             id = id,
                             contentUri = contentUri,
-                            displayName = if (nameCol >= 0) cursor.getString(nameCol) ?: "Image" else "Image",
+                            displayName = if (nameCol >= 0) cursor.getString(nameCol) ?: "Kuva" else "Kuva",
                             dateModifiedSeconds = if (dateCol >= 0) cursor.getLong(dateCol) else 0L,
                             width = width,
                             height = height,
                             sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L,
                             mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "image/*" else "image/*",
-                            bucketName = if (bucketCol >= 0) cursor.getString(bucketCol) ?: "" else ""
+                            bucketName = if (bucketCol >= 0) cursor.getString(bucketCol) ?: "" else "",
+                            mediaType = MediaType.PHOTO,
+                            durationMs = 0L
                         )
                     )
                 }
@@ -170,5 +201,92 @@ class MediaStorePhotoRepository(
         }
 
         return photos
+    }
+
+    private fun queryAllVideos(): List<DevicePhoto> {
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        }
+
+        val projection = buildList {
+            add(MediaStore.Video.Media._ID)
+            add(MediaStore.Video.Media.DISPLAY_NAME)
+            add(MediaStore.Video.Media.DATE_MODIFIED)
+            add(MediaStore.Video.Media.WIDTH)
+            add(MediaStore.Video.Media.HEIGHT)
+            add(MediaStore.Video.Media.SIZE)
+            add(MediaStore.Video.Media.MIME_TYPE)
+            add(MediaStore.Video.Media.DURATION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+                add(MediaStore.Video.Media.ORIENTATION)
+            }
+        }.toTypedArray()
+
+        val sortOrder = "${MediaStore.Video.Media.DATE_MODIFIED} DESC, ${MediaStore.Video.Media._ID} DESC"
+        val videos = mutableListOf<DevicePhoto>()
+
+        runCatching {
+            contentResolver.query(
+                collection,
+                projection,
+                null,
+                null,
+                sortOrder
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                val nameCol = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
+                val dateCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
+                val widthCol = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH)
+                val heightCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
+                val sizeCol = cursor.getColumnIndex(MediaStore.Video.Media.SIZE)
+                val mimeCol = cursor.getColumnIndex(MediaStore.Video.Media.MIME_TYPE)
+                val durationCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
+                val bucketCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+                } else {
+                    -1
+                }
+                val orientationCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Video.Media.ORIENTATION)
+                } else {
+                    -1
+                }
+
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idCol)
+                    val contentUri = ContentUris.withAppendedId(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        id
+                    )
+                    val rawWidth = if (widthCol >= 0) cursor.getInt(widthCol) else 0
+                    val rawHeight = if (heightCol >= 0) cursor.getInt(heightCol) else 0
+                    val orientation = if (orientationCol >= 0) cursor.getInt(orientationCol) else 0
+                    val isRotated = orientation == 90 || orientation == 270
+                    val width = if (isRotated) rawHeight else rawWidth
+                    val height = if (isRotated) rawWidth else rawHeight
+
+                    videos.add(
+                        DevicePhoto(
+                            id = id,
+                            contentUri = contentUri,
+                            displayName = if (nameCol >= 0) cursor.getString(nameCol) ?: "Video" else "Video",
+                            dateModifiedSeconds = if (dateCol >= 0) cursor.getLong(dateCol) else 0L,
+                            width = width,
+                            height = height,
+                            sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L,
+                            mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "video/*" else "video/*",
+                            bucketName = if (bucketCol >= 0) cursor.getString(bucketCol) ?: "" else "",
+                            mediaType = MediaType.VIDEO,
+                            durationMs = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
+                        )
+                    )
+                }
+            }
+        }
+
+        return videos
     }
 }

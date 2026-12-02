@@ -3,6 +3,11 @@ package com.example.data
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 
+enum class MediaType {
+    PHOTO,
+    VIDEO
+}
+
 @Immutable
 data class DevicePhoto(
     val id: Long,
@@ -13,8 +18,16 @@ data class DevicePhoto(
     val height: Int,
     val sizeBytes: Long,
     val mimeType: String,
-    val bucketName: String
+    val bucketName: String,
+    val mediaType: MediaType = MediaType.PHOTO,
+    val durationMs: Long = 0L
 ) {
+    val isVideo: Boolean
+        get() = mediaType == MediaType.VIDEO
+
+    val uniqueKey: String
+        get() = "${mediaType.name}_$id"
+
     val aspectRatio: Float
         get() = if (width > 0 && height > 0) {
             (width.toFloat() / height.toFloat()).coerceIn(0.45f, 2.2f)
