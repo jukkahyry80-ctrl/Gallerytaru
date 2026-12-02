@@ -1,0 +1,50 @@
+<resources>
+    <string name="app_name">Gallery</string>
+
+    <!-- Header & Counts -->
+    <string name="gallery_title">Photos</string>
+    <string name="photo_count_single">1 photo</string>
+    <string name="photo_count_plural">%1$d photos</string>
+    <string name="selected_count">%1$d selected</string>
+
+    <!-- Preview Modes -->
+    <string name="preview_mode_label">Preview mode</string>
+    <string name="preview_mode_grid">Grid</string>
+    <string name="preview_mode_masonry">Mosaic</string>
+    <string name="preview_mode_cards">Cards</string>
+    <string name="preview_mode_filmstrip">Filmstrip</string>
+
+    <!-- Actions & Sharing -->
+    <string name="action_share">Share</string>
+    <string name="action_share_count">Share (%1$d)</string>
+    <string name="share_chooser_title">Share photo</string>
+    <string name="share_multiple_chooser_title">Share %1$d photos</string>
+    <string name="action_select">Select</string>
+    <string name="action_select_all">Select all</string>
+    <string name="action_clear_selection">Clear selection</string>
+    <string name="action_close">Close</string>
+    <string name="action_info">Photo details</string>
+    <string name="action_refresh">Refresh</string>
+
+    <!-- Permissions & Empty States -->
+    <string name="permission_title">View your photos</string>
+    <string name="permission_body">Allow photo access to browse all pictures on your device in one clean view, switch preview modes, and share instantly.</string>
+    <string name="permission_grant_button">Allow Photo Access</string>
+    <string name="permission_settings_button">Open App Settings</string>
+    <string name="permission_pick_button">Pick Photos Without Access</string>
+    <string name="partial_access_banner">Showing selected device photos</string>
+    <string name="partial_access_manage">Manage</string>
+
+    <string name="empty_gallery_title">No pictures found</string>
+    <string name="empty_gallery_body">Pictures saved or captured on your device will appear here automatically.</string>
+    <string name="empty_gallery_pick">Choose Photos</string>
+
+    <!-- Photo Details -->
+    <string name="detail_filename">File name</string>
+    <string name="detail_dimensions">Dimensions</string>
+    <string name="detail_size">File size</string>
+    <string name="detail_date">Date</string>
+    <string name="detail_folder">Folder</string>
+    <string name="detail_unknown">Unknown</string>
+    <string name="share_error_message">Unable to share the selected photo.</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "Gallery",
+  "description": "A clean, fast photo gallery displaying all device pictures in one view with selectable preview modes and instant sharing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
