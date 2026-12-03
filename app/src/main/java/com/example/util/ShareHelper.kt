@@ -85,16 +85,26 @@ object ShareHelper {
         }
     }
 
+    private val dateFormatter = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat {
+            return SimpleDateFormat("d.M.yyyy", Locale.getDefault())
+        }
+    }
+
+    private val dateTimeFormatter = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat {
+            return SimpleDateFormat("d.M.yyyy • HH:mm", Locale.getDefault())
+        }
+    }
+
     fun formatPhotoDate(seconds: Long): String {
         if (seconds <= 0L) return ""
-        val formatter = SimpleDateFormat("d.M.yyyy", Locale.getDefault())
-        return formatter.format(Date(seconds * 1000L))
+        return dateFormatter.get()?.format(Date(seconds * 1000L)) ?: ""
     }
 
     fun formatPhotoDateTime(seconds: Long): String {
         if (seconds <= 0L) return ""
-        val formatter = SimpleDateFormat("d.M.yyyy • HH:mm", Locale.getDefault())
-        return formatter.format(Date(seconds * 1000L))
+        return dateTimeFormatter.get()?.format(Date(seconds * 1000L)) ?: ""
     }
 
     fun formatDuration(durationMs: Long): String {

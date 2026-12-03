@@ -8,7 +8,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
@@ -36,11 +36,20 @@ class MediaStorePhotoRepository(
     }
 
     override fun observeDevicePhotos(): Flow<List<DevicePhoto>> = callbackFlow {
+        val observerThread = HandlerThread("GalleryMediaObserver").apply { start() }
+        val backgroundHandler = Handler(observerThread.looper)
+
+        val refreshRunnable = Runnable {
+            trySend(queryAllMedia())
+        }
+
+        // Initial load on the IO/callbackFlow thread
         trySend(queryAllMedia())
 
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        val observer = object : ContentObserver(backgroundHandler) {
             override fun onChange(selfChange: Boolean) {
-                trySend(queryAllMedia())
+                backgroundHandler.removeCallbacks(refreshRunnable)
+                backgroundHandler.postDelayed(refreshRunnable, 300L)
             }
         }
 
@@ -56,7 +65,9 @@ class MediaStorePhotoRepository(
         )
 
         awaitClose {
+            backgroundHandler.removeCallbacks(refreshRunnable)
             contentResolver.unregisterContentObserver(observer)
+            observerThread.quitSafely()
         }
     }.flowOn(Dispatchers.IO)
 

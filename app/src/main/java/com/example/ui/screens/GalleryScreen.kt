@@ -407,8 +407,8 @@ fun GalleryScreen(
                                         isSelectionMode = uiState.isSelectionMode,
                                         selectedPhotoKeys = uiState.selectedPhotoKeys,
                                         bottomPadding = bottomContentPad,
-                                        onPhotoClick = { index -> viewModel.onPhotoTapped(index) },
-                                        onPhotoLongClick = { key -> viewModel.onPhotoLongPressed(key) }
+                                        onPhotoClick = viewModel::onPhotoTapped,
+                                        onPhotoLongClick = viewModel::onPhotoLongPressed
                                     )
                                 }
 
@@ -418,8 +418,8 @@ fun GalleryScreen(
                                         isSelectionMode = uiState.isSelectionMode,
                                         selectedPhotoKeys = uiState.selectedPhotoKeys,
                                         bottomPadding = bottomContentPad,
-                                        onPhotoClick = { index -> viewModel.onPhotoTapped(index) },
-                                        onPhotoLongClick = { key -> viewModel.onPhotoLongPressed(key) }
+                                        onPhotoClick = viewModel::onPhotoTapped,
+                                        onPhotoLongClick = viewModel::onPhotoLongPressed
                                     )
                                 }
 
@@ -429,8 +429,8 @@ fun GalleryScreen(
                                         isSelectionMode = uiState.isSelectionMode,
                                         selectedPhotoKeys = uiState.selectedPhotoKeys,
                                         bottomPadding = bottomContentPad,
-                                        onPhotoClick = { index -> viewModel.onPhotoTapped(index) },
-                                        onPhotoLongClick = { key -> viewModel.onPhotoLongPressed(key) },
+                                        onPhotoClick = viewModel::onPhotoTapped,
+                                        onPhotoLongClick = viewModel::onPhotoLongPressed,
                                         onSharePhoto = { media ->
                                             ShareHelper.sharePhotos(context, listOf(media))
                                         },
@@ -447,13 +447,9 @@ fun GalleryScreen(
                                         isSelectionMode = uiState.isSelectionMode,
                                         selectedPhotoKeys = uiState.selectedPhotoKeys,
                                         bottomPadding = bottomContentPad,
-                                        onSelectFilmstripIndex = { index ->
-                                            viewModel.setActiveFilmstripIndex(index)
-                                        },
-                                        onOpenHeroFullscreen = { index ->
-                                            viewModel.openViewer(index)
-                                        },
-                                        onPhotoLongClick = { key -> viewModel.onPhotoLongPressed(key) },
+                                        onSelectFilmstripIndex = viewModel::setActiveFilmstripIndex,
+                                        onOpenHeroFullscreen = viewModel::openViewer,
+                                        onPhotoLongClick = viewModel::onPhotoLongPressed,
                                         onSharePhoto = { media ->
                                             ShareHelper.sharePhotos(context, listOf(media))
                                         },

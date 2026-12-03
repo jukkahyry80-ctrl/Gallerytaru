@@ -9,12 +9,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -29,14 +27,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,7 +48,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.data.DevicePhoto
 import com.example.util.ShareHelper
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.Channel
 import kotlin.math.roundToInt
 
 @Composable
@@ -71,14 +70,23 @@ fun VerticalFastScroller(
 
     if (!isScrollable) return
 
-    val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
 
     var isDragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(0f) }
-    var lastRequestedIndex by remember { mutableIntStateOf(-1) }
+    val dragFractionState = remember { mutableFloatStateOf(0f) }
+    val dragVisibleCountState = remember { mutableIntStateOf(1) }
+    val lastRequestedIndexState = remember { mutableIntStateOf(-1) }
+    val scrollChannel = remember { Channel<Int>(Channel.CONFLATED) }
 
-    val listFraction by remember(photos.size) {
+    // Coalesce rapid drag events to at most one scrollToItem per vsync frame
+    LaunchedEffect(scrollChannel) {
+        for (targetIndex in scrollChannel) {
+            onScrollToIndex(targetIndex)
+            withFrameNanos { }
+        }
+    }
+
+    val listFractionState = remember(photos.size) {
         derivedStateOf {
             val total = photos.size
             val visible = visibleCount().coerceAtLeast(1)
@@ -91,31 +99,20 @@ fun VerticalFastScroller(
         }
     }
 
-    val activeFraction = if (isDragging) dragFraction else listFraction
-
-    val currentDateLabel by remember(photos) {
+    // Only compute date/position strings while dragging so normal scroll does zero formatting work
+    val currentBubbleLabels by remember(photos) {
         derivedStateOf {
-            val total = photos.size
-            if (total == 0) return@derivedStateOf ""
-            val index = if (isDragging) {
-                (dragFraction * (total - 1)).roundToInt().coerceIn(0, total - 1)
+            if (!isDragging || photos.isEmpty()) {
+                "" to ""
             } else {
-                firstVisibleIndex().coerceIn(0, total - 1)
+                val total = photos.size
+                val index = (dragFractionState.floatValue * (total - 1))
+                    .roundToInt()
+                    .coerceIn(0, total - 1)
+                val dateLabel = ShareHelper.formatPhotoDate(photos[index].dateModifiedSeconds)
+                val posLabel = "${index + 1} / $total"
+                dateLabel to posLabel
             }
-            ShareHelper.formatPhotoDate(photos[index].dateModifiedSeconds)
-        }
-    }
-
-    val currentPositionLabel by remember(photos.size) {
-        derivedStateOf {
-            val total = photos.size
-            if (total == 0) return@derivedStateOf ""
-            val index = if (isDragging) {
-                (dragFraction * (total - 1)).roundToInt().coerceIn(0, total - 1)
-            } else {
-                firstVisibleIndex().coerceIn(0, total - 1)
-            }
-            "${index + 1} / $total"
         }
     }
 
@@ -129,7 +126,6 @@ fun VerticalFastScroller(
         val thumbHeightDp = 60.dp
         val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
         val usableTravelPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
-        val thumbOffsetPx = (activeFraction * usableTravelPx).roundToInt()
 
         val handleWidth by animateDpAsState(
             targetValue = if (isDragging) 36.dp else 30.dp,
@@ -152,19 +148,20 @@ fun VerticalFastScroller(
             label = "fast_scroll_icon_tint"
         )
 
-        fun scrollToFraction(fraction: Float) {
+        fun scrollToFraction(fraction: Float, stableVisibleCount: Int) {
             val clamped = fraction.coerceIn(0f, 1f)
-            dragFraction = clamped
+            dragFractionState.floatValue = clamped
             val total = photos.size
             if (total <= 1) return
-            val visible = visibleCount().coerceAtLeast(1)
-            val maxFirst = (total - visible).coerceAtLeast(1)
-            val target = (clamped * maxFirst).roundToInt().coerceIn(0, total - 1)
-            if (target != lastRequestedIndex) {
-                lastRequestedIndex = target
-                coroutineScope.launch {
-                    onScrollToIndex(target)
-                }
+            val maxFirst = (total - stableVisibleCount.coerceAtLeast(1)).coerceAtLeast(1)
+            val target = if (clamped >= 0.995f) {
+                total - 1
+            } else {
+                (clamped * maxFirst).roundToInt().coerceIn(0, total - 1)
+            }
+            if (target != lastRequestedIndexState.intValue) {
+                lastRequestedIndexState.intValue = target
+                scrollChannel.trySend(target)
             }
         }
 
@@ -187,34 +184,33 @@ fun VerticalFastScroller(
                     detectTapGestures { tapOffset ->
                         val fraction = ((tapOffset.y - thumbHeightPx / 2f) / usableTravelPx)
                             .coerceIn(0f, 1f)
-                        isDragging = true
-                        scrollToFraction(fraction)
-                        isDragging = false
-                        lastRequestedIndex = -1
+                        lastRequestedIndexState.intValue = -1
+                        scrollToFraction(fraction, visibleCount().coerceAtLeast(1))
                     }
                 }
                 .pointerInput(photos.size, usableTravelPx) {
                     detectVerticalDragGestures(
                         onDragStart = { startOffset ->
+                            dragVisibleCountState.intValue = visibleCount().coerceAtLeast(1)
+                            lastRequestedIndexState.intValue = -1
                             isDragging = true
-                            lastRequestedIndex = -1
                             val fraction = ((startOffset.y - thumbHeightPx / 2f) / usableTravelPx)
                                 .coerceIn(0f, 1f)
-                            scrollToFraction(fraction)
+                            scrollToFraction(fraction, dragVisibleCountState.intValue)
                         },
                         onVerticalDrag = { change, _ ->
                             change.consume()
                             val fraction = ((change.position.y - thumbHeightPx / 2f) / usableTravelPx)
                                 .coerceIn(0f, 1f)
-                            scrollToFraction(fraction)
+                            scrollToFraction(fraction, dragVisibleCountState.intValue)
                         },
                         onDragEnd = {
                             isDragging = false
-                            lastRequestedIndex = -1
+                            lastRequestedIndexState.intValue = -1
                         },
                         onDragCancel = {
                             isDragging = false
-                            lastRequestedIndex = -1
+                            lastRequestedIndexState.intValue = -1
                         }
                     )
                 }
@@ -222,10 +218,19 @@ fun VerticalFastScroller(
         )
 
         // Floating date/index bubble + tactile pill handle
+        // Offset is read in the layout phase so scrolling never triggers recomposition!
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.offset { IntOffset(x = 0, y = thumbOffsetPx) }
+            modifier = Modifier.offset {
+                val fraction = if (isDragging) {
+                    dragFractionState.floatValue
+                } else {
+                    listFractionState.value
+                }
+                IntOffset(x = 0, y = (fraction * usableTravelPx).roundToInt())
+            }
         ) {
+            val (currentDateLabel, currentPositionLabel) = currentBubbleLabels
             AnimatedVisibility(
                 visible = isDragging && (currentDateLabel.isNotBlank() || currentPositionLabel.isNotBlank()),
                 enter = fadeIn(),

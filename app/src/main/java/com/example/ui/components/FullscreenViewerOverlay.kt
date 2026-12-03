@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.data.DevicePhoto
 import com.example.ui.theme.ViewerBackdrop
@@ -531,6 +532,16 @@ private fun ZoomablePhotoPage(
     onTap: () -> Unit
 ) {
     val context = LocalContext.current
+    val imageLoader = remember(context) { GalleryImageLoader.get(context) }
+    val imageRequest = remember(photo.uniqueKey, photo.dateModifiedSeconds) {
+        ImageRequest.Builder(context)
+            .data(photo.contentUri)
+            .size(1920, 1920)
+            .precision(Precision.INEXACT)
+            .crossfade(false)
+            .setParameter(GalleryImageLoader.PARAM_IS_VIDEO, photo.isVideo, null)
+            .build()
+    }
     var scale by remember(photo.uniqueKey) { mutableFloatStateOf(1f) }
     var offset by remember(photo.uniqueKey) { mutableStateOf(Offset.Zero) }
 
@@ -584,11 +595,8 @@ private fun ZoomablePhotoPage(
         contentAlignment = Alignment.Center
     ) {
         AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(photo.contentUri)
-                .crossfade(true)
-                .build(),
-            imageLoader = GalleryImageLoader.get(context),
+            model = imageRequest,
+            imageLoader = imageLoader,
             contentDescription = photo.displayName,
             contentScale = ContentScale.Fit,
             modifier = Modifier

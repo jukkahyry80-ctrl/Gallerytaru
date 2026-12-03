@@ -1,10 +1,6 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -60,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,29 +64,37 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import com.example.R
 import com.example.data.DevicePhoto
 import com.example.util.GalleryImageLoader
 import com.example.util.ShareHelper
+import kotlin.math.roundToInt
 
 @Composable
 fun GridGalleryView(
     photos: List<DevicePhoto>,
     isSelectionMode: Boolean,
     selectedPhotoKeys: Set<String>,
-    bottomPadding: androidx.compose.ui.unit.Dp,
+    bottomPadding: Dp,
     onPhotoClick: (Int) -> Unit,
     onPhotoLongClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val gridState = rememberLazyGridState()
-    val hasScroll = gridState.canScrollForward || gridState.canScrollBackward
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val imageLoader = remember(context) { GalleryImageLoader.get(context) }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val columns = when {
@@ -97,13 +102,17 @@ fun GridGalleryView(
             maxWidth >= 600.dp -> 4
             else -> 3
         }
+        val thumbSizePx = remember(maxWidth, columns, density) {
+            with(density) { (maxWidth / columns).toPx().roundToInt().coerceIn(180, 360) }
+        }
+        val endPad = if (photos.size > 4) 38.dp else 12.dp
 
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(columns),
             contentPadding = PaddingValues(
                 start = 12.dp,
-                end = if (hasScroll) 38.dp else 12.dp,
+                end = endPad,
                 top = 8.dp,
                 bottom = bottomPadding + 16.dp
             ),
@@ -115,16 +124,20 @@ fun GridGalleryView(
         ) {
             gridItemsIndexed(
                 items = photos,
-                key = { _, photo -> photo.uniqueKey }
+                key = { _, photo -> photo.uniqueKey },
+                contentType = { _, photo -> photo.mediaType }
             ) { index, photo ->
                 val isSelected = photo.uniqueKey in selectedPhotoKeys
                 PhotoThumbnailTile(
+                    index = index,
                     photo = photo,
+                    imageLoader = imageLoader,
+                    thumbSizePx = thumbSizePx,
                     aspectRatio = 1f,
                     isSelectionMode = isSelectionMode,
                     isSelected = isSelected,
-                    onClick = { onPhotoClick(index) },
-                    onLongClick = { onPhotoLongClick(photo.uniqueKey) },
+                    onPhotoClick = onPhotoClick,
+                    onPhotoLongClick = onPhotoLongClick,
                     modifier = Modifier.testTag("grid_photo_$index")
                 )
             }
@@ -147,13 +160,15 @@ fun MosaicGalleryView(
     photos: List<DevicePhoto>,
     isSelectionMode: Boolean,
     selectedPhotoKeys: Set<String>,
-    bottomPadding: androidx.compose.ui.unit.Dp,
+    bottomPadding: Dp,
     onPhotoClick: (Int) -> Unit,
     onPhotoLongClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val staggeredState = rememberLazyStaggeredGridState()
-    val hasScroll = staggeredState.canScrollForward || staggeredState.canScrollBackward
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val imageLoader = remember(context) { GalleryImageLoader.get(context) }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val columns = when {
@@ -161,13 +176,17 @@ fun MosaicGalleryView(
             maxWidth >= 600.dp -> 3
             else -> 2
         }
+        val thumbSizePx = remember(maxWidth, columns, density) {
+            with(density) { (maxWidth / columns).toPx().roundToInt().coerceIn(200, 380) }
+        }
+        val endPad = if (photos.size > 4) 40.dp else 14.dp
 
         LazyVerticalStaggeredGrid(
             state = staggeredState,
             columns = StaggeredGridCells.Fixed(columns),
             contentPadding = PaddingValues(
                 start = 14.dp,
-                end = if (hasScroll) 40.dp else 14.dp,
+                end = endPad,
                 top = 8.dp,
                 bottom = bottomPadding + 16.dp
             ),
@@ -179,17 +198,21 @@ fun MosaicGalleryView(
         ) {
             staggeredItemsIndexed(
                 items = photos,
-                key = { _, photo -> photo.uniqueKey }
+                key = { _, photo -> photo.uniqueKey },
+                contentType = { _, photo -> photo.mediaType }
             ) { index, photo ->
                 val isSelected = photo.uniqueKey in selectedPhotoKeys
                 PhotoThumbnailTile(
+                    index = index,
                     photo = photo,
+                    imageLoader = imageLoader,
+                    thumbSizePx = thumbSizePx,
                     aspectRatio = photo.aspectRatio,
                     isSelectionMode = isSelectionMode,
                     isSelected = isSelected,
                     cornerRadius = 14.dp,
-                    onClick = { onPhotoClick(index) },
-                    onLongClick = { onPhotoLongClick(photo.uniqueKey) },
+                    onPhotoClick = onPhotoClick,
+                    onPhotoLongClick = onPhotoLongClick,
                     modifier = Modifier.testTag("mosaic_photo_$index")
                 )
             }
@@ -212,7 +235,7 @@ fun CardsGalleryView(
     photos: List<DevicePhoto>,
     isSelectionMode: Boolean,
     selectedPhotoKeys: Set<String>,
-    bottomPadding: androidx.compose.ui.unit.Dp,
+    bottomPadding: Dp,
     onPhotoClick: (Int) -> Unit,
     onPhotoLongClick: (String) -> Unit,
     onSharePhoto: (DevicePhoto) -> Unit,
@@ -220,14 +243,16 @@ fun CardsGalleryView(
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
-    val hasScroll = listState.canScrollForward || listState.canScrollBackward
+    val context = LocalContext.current
+    val imageLoader = remember(context) { GalleryImageLoader.get(context) }
+    val endPad = if (photos.size > 2) 42.dp else 16.dp
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(
                 start = 16.dp,
-                end = if (hasScroll) 42.dp else 16.dp,
+                end = endPad,
                 top = 8.dp,
                 bottom = bottomPadding + 20.dp
             ),
@@ -239,17 +264,20 @@ fun CardsGalleryView(
         ) {
             listItemsIndexed(
                 items = photos,
-                key = { _, photo -> photo.uniqueKey }
+                key = { _, photo -> photo.uniqueKey },
+                contentType = { _, photo -> photo.mediaType }
             ) { index, photo ->
                 val isSelected = photo.uniqueKey in selectedPhotoKeys
                 PhotoFeedCard(
+                    index = index,
                     photo = photo,
+                    imageLoader = imageLoader,
                     isSelectionMode = isSelectionMode,
                     isSelected = isSelected,
-                    onClick = { onPhotoClick(index) },
-                    onLongClick = { onPhotoLongClick(photo.uniqueKey) },
-                    onShareClick = { onSharePhoto(photo) },
-                    onDeleteClick = { onDeletePhoto(photo) },
+                    onPhotoClick = onPhotoClick,
+                    onPhotoLongClick = onPhotoLongClick,
+                    onSharePhoto = onSharePhoto,
+                    onDeletePhoto = onDeletePhoto,
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 620.dp)
@@ -276,7 +304,7 @@ fun FilmstripGalleryView(
     activeIndex: Int,
     isSelectionMode: Boolean,
     selectedPhotoKeys: Set<String>,
-    bottomPadding: androidx.compose.ui.unit.Dp,
+    bottomPadding: Dp,
     onSelectFilmstripIndex: (Int) -> Unit,
     onOpenHeroFullscreen: (Int) -> Unit,
     onPhotoLongClick: (String) -> Unit,
@@ -289,6 +317,21 @@ fun FilmstripGalleryView(
     val activePhoto = photos[safeIndex]
     val stripState = rememberLazyListState()
     val context = LocalContext.current
+    val imageLoader = remember(context) { GalleryImageLoader.get(context) }
+
+    val heroRequest = remember(activePhoto.uniqueKey, activePhoto.dateModifiedSeconds) {
+        val key = "hero_${activePhoto.uniqueKey}_${activePhoto.dateModifiedSeconds}_1080"
+        ImageRequest.Builder(context)
+            .data(activePhoto.contentUri)
+            .size(1080, 1080)
+            .precision(Precision.INEXACT)
+            .crossfade(false)
+            .memoryCacheKey(key)
+            .diskCacheKey(key)
+            .setParameter(GalleryImageLoader.PARAM_IS_VIDEO, activePhoto.isVideo, null)
+            .setParameter(GalleryImageLoader.PARAM_IS_THUMBNAIL, true, null)
+            .build()
+    }
 
     LaunchedEffect(safeIndex) {
         stripState.animateScrollToItem(safeIndex)
@@ -334,11 +377,8 @@ fun FilmstripGalleryView(
                             .testTag("filmstrip_hero_image")
                     ) {
                         AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(activePhoto.contentUri)
-                                .crossfade(true)
-                                .build(),
-                            imageLoader = GalleryImageLoader.get(context),
+                            model = heroRequest,
+                            imageLoader = imageLoader,
                             contentDescription = activePhoto.displayName,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
@@ -364,7 +404,7 @@ fun FilmstripGalleryView(
                             }
                         }
 
-                        // Subtle bottom gradient scrim with title & Share CTA
+                        // Subtle bottom gradient scrim with title, Delete & Share CTAs
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -392,8 +432,12 @@ fun FilmstripGalleryView(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    val dateText = ShareHelper.formatPhotoDate(activePhoto.dateModifiedSeconds)
-                                    val durationText = ShareHelper.formatDuration(activePhoto.durationMs)
+                                    val dateText = remember(activePhoto.dateModifiedSeconds) {
+                                        ShareHelper.formatPhotoDate(activePhoto.dateModifiedSeconds)
+                                    }
+                                    val durationText = remember(activePhoto.durationMs) {
+                                        ShareHelper.formatDuration(activePhoto.durationMs)
+                                    }
                                     val metaParts = buildList {
                                         if (activePhoto.isVideo) {
                                             add(
@@ -474,23 +518,20 @@ fun FilmstripGalleryView(
             ) {
                 listItemsIndexed(
                     items = photos,
-                    key = { _, photo -> photo.uniqueKey }
+                    key = { _, photo -> photo.uniqueKey },
+                    contentType = { _, photo -> photo.mediaType }
                 ) { index, photo ->
                     val isCurrent = index == safeIndex
                     val isSelected = photo.uniqueKey in selectedPhotoKeys
                     FilmstripThumbnail(
+                        index = index,
                         photo = photo,
+                        imageLoader = imageLoader,
                         isCurrent = isCurrent,
                         isSelectionMode = isSelectionMode,
                         isSelected = isSelected,
-                        onClick = {
-                            if (isSelectionMode) {
-                                onPhotoLongClick(photo.uniqueKey)
-                            } else {
-                                onSelectFilmstripIndex(index)
-                            }
-                        },
-                        onLongClick = { onPhotoLongClick(photo.uniqueKey) },
+                        onSelectIndex = onSelectFilmstripIndex,
+                        onLongClick = onPhotoLongClick,
                         modifier = Modifier.testTag("filmstrip_thumb_$index")
                     )
                 }
@@ -502,17 +543,36 @@ fun FilmstripGalleryView(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PhotoThumbnailTile(
+    index: Int,
     photo: DevicePhoto,
+    imageLoader: ImageLoader,
+    thumbSizePx: Int,
     aspectRatio: Float,
     isSelectionMode: Boolean,
     isSelected: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onPhotoClick: (Int) -> Unit,
+    onPhotoLongClick: (String) -> Unit,
     modifier: Modifier = Modifier,
-    cornerRadius: androidx.compose.ui.unit.Dp = 6.dp
+    cornerRadius: Dp = 6.dp
 ) {
     val context = LocalContext.current
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+
+    val imageRequest = remember(photo.uniqueKey, photo.dateModifiedSeconds, thumbSizePx) {
+        val key = "thumb_${photo.uniqueKey}_${photo.dateModifiedSeconds}_$thumbSizePx"
+        ImageRequest.Builder(context)
+            .data(photo.contentUri)
+            .size(thumbSizePx, thumbSizePx)
+            .precision(Precision.INEXACT)
+            .scale(Scale.FILL)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .crossfade(false)
+            .memoryCacheKey(key)
+            .diskCacheKey(key)
+            .setParameter(GalleryImageLoader.PARAM_IS_VIDEO, photo.isVideo, null)
+            .setParameter(GalleryImageLoader.PARAM_IS_THUMBNAIL, true, null)
+            .build()
+    }
 
     Box(
         modifier = modifier
@@ -532,16 +592,13 @@ private fun PhotoThumbnailTile(
                 }
             )
             .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
+                onClick = { onPhotoClick(index) },
+                onLongClick = { onPhotoLongClick(photo.uniqueKey) }
             )
     ) {
         AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(photo.contentUri)
-                .crossfade(true)
-                .build(),
-            imageLoader = GalleryImageLoader.get(context),
+            model = imageRequest,
+            imageLoader = imageLoader,
             contentDescription = photo.displayName,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
@@ -556,15 +613,14 @@ private fun PhotoThumbnailTile(
             )
         }
 
-        AnimatedVisibility(
-            visible = isSelectionMode,
-            enter = fadeIn() + scaleIn(),
-            exit = fadeOut() + scaleOut(),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(8.dp)
-        ) {
-            SelectionIndicatorBadge(isSelected = isSelected)
+        if (isSelectionMode) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+            ) {
+                SelectionIndicatorBadge(isSelected = isSelected)
+            }
         }
     }
 }
@@ -572,24 +628,42 @@ private fun PhotoThumbnailTile(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PhotoFeedCard(
+    index: Int,
     photo: DevicePhoto,
+    imageLoader: ImageLoader,
     isSelectionMode: Boolean,
     isSelected: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onShareClick: () -> Unit,
-    onDeleteClick: () -> Unit,
+    onPhotoClick: (Int) -> Unit,
+    onPhotoLongClick: (String) -> Unit,
+    onSharePhoto: (DevicePhoto) -> Unit,
+    onDeletePhoto: (DevicePhoto) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardShape = remember { RoundedCornerShape(20.dp) }
+
+    val cardImageRequest = remember(photo.uniqueKey, photo.dateModifiedSeconds) {
+        val key = "card_${photo.uniqueKey}_${photo.dateModifiedSeconds}_840"
+        ImageRequest.Builder(context)
+            .data(photo.contentUri)
+            .size(840, 840)
+            .precision(Precision.INEXACT)
+            .scale(Scale.FILL)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .crossfade(false)
+            .memoryCacheKey(key)
+            .diskCacheKey(key)
+            .setParameter(GalleryImageLoader.PARAM_IS_VIDEO, photo.isVideo, null)
+            .setParameter(GalleryImageLoader.PARAM_IS_THUMBNAIL, true, null)
+            .build()
+    }
 
     Card(
         shape = cardShape,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = modifier
             .then(
                 if (isSelected) {
@@ -599,8 +673,8 @@ private fun PhotoFeedCard(
                 }
             )
             .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
+                onClick = { onPhotoClick(index) },
+                onLongClick = { onPhotoLongClick(photo.uniqueKey) }
             )
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -611,11 +685,8 @@ private fun PhotoFeedCard(
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(photo.contentUri)
-                        .crossfade(true)
-                        .build(),
-                    imageLoader = GalleryImageLoader.get(context),
+                    model = cardImageRequest,
+                    imageLoader = imageLoader,
                     contentDescription = photo.displayName,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -646,15 +717,11 @@ private fun PhotoFeedCard(
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp)
-                ) {
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = isSelectionMode,
-                        enter = fadeIn() + scaleIn(),
-                        exit = fadeOut() + scaleOut()
+                if (isSelectionMode) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
                     ) {
                         SelectionIndicatorBadge(isSelected = isSelected)
                     }
@@ -677,12 +744,14 @@ private fun PhotoFeedCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
-                    val dateLabel = ShareHelper.formatPhotoDate(photo.dateModifiedSeconds)
-                    val subtitle = buildList {
-                        if (dateLabel.isNotBlank()) add(dateLabel)
-                        if (photo.width > 0 && photo.height > 0) add("${photo.width}×${photo.height}")
-                        if (photo.bucketName.isNotBlank()) add(photo.bucketName)
-                    }.joinToString(" • ")
+                    val subtitle = remember(photo.dateModifiedSeconds, photo.width, photo.height, photo.bucketName) {
+                        val dateLabel = ShareHelper.formatPhotoDate(photo.dateModifiedSeconds)
+                        buildList {
+                            if (dateLabel.isNotBlank()) add(dateLabel)
+                            if (photo.width > 0 && photo.height > 0) add("${photo.width}×${photo.height}")
+                            if (photo.bucketName.isNotBlank()) add(photo.bucketName)
+                        }.joinToString(" • ")
+                    }
 
                     if (subtitle.isNotBlank()) {
                         Text(
@@ -702,7 +771,7 @@ private fun PhotoFeedCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilledTonalIconButton(
-                        onClick = onDeleteClick,
+                        onClick = { onDeletePhoto(photo) },
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
                             contentColor = MaterialTheme.colorScheme.onErrorContainer
@@ -718,7 +787,7 @@ private fun PhotoFeedCard(
                     }
 
                     FilledTonalButton(
-                        onClick = onShareClick,
+                        onClick = { onSharePhoto(photo) },
                         shape = RoundedCornerShape(22.dp),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
@@ -744,20 +813,38 @@ private fun PhotoFeedCard(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FilmstripThumbnail(
+    index: Int,
     photo: DevicePhoto,
+    imageLoader: ImageLoader,
     isCurrent: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onSelectIndex: (Int) -> Unit,
+    onLongClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = remember { RoundedCornerShape(12.dp) }
     val borderColor = when {
         isSelected -> MaterialTheme.colorScheme.primary
         isCurrent -> MaterialTheme.colorScheme.primary
         else -> Color.Transparent
+    }
+
+    val thumbRequest = remember(photo.uniqueKey, photo.dateModifiedSeconds) {
+        val key = "strip_${photo.uniqueKey}_${photo.dateModifiedSeconds}_180"
+        ImageRequest.Builder(context)
+            .data(photo.contentUri)
+            .size(180, 180)
+            .precision(Precision.INEXACT)
+            .scale(Scale.FILL)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .crossfade(false)
+            .memoryCacheKey(key)
+            .diskCacheKey(key)
+            .setParameter(GalleryImageLoader.PARAM_IS_VIDEO, photo.isVideo, null)
+            .setParameter(GalleryImageLoader.PARAM_IS_THUMBNAIL, true, null)
+            .build()
     }
 
     Box(
@@ -771,16 +858,19 @@ private fun FilmstripThumbnail(
                 shape = shape
             )
             .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
+                onClick = {
+                    if (isSelectionMode) {
+                        onLongClick(photo.uniqueKey)
+                    } else {
+                        onSelectIndex(index)
+                    }
+                },
+                onLongClick = { onLongClick(photo.uniqueKey) }
             )
     ) {
         AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(photo.contentUri)
-                .crossfade(true)
-                .build(),
-            imageLoader = GalleryImageLoader.get(context),
+            model = thumbRequest,
+            imageLoader = imageLoader,
             contentDescription = photo.displayName,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
@@ -821,7 +911,7 @@ private fun VideoDurationBadge(
     durationMs: Long,
     modifier: Modifier = Modifier
 ) {
-    val durationText = ShareHelper.formatDuration(durationMs)
+    val durationText = remember(durationMs) { ShareHelper.formatDuration(durationMs) }
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
