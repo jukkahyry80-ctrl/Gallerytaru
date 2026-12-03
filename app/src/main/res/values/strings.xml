@@ -60,4 +60,16 @@
     <string name="detail_folder">Kansio</string>
     <string name="detail_unknown">Tuntematon</string>
     <string name="share_error_message">Valitun tiedoston jakaminen epäonnistui.</string>
+
+    <!-- Delete -->
+    <string name="action_delete">Poista</string>
+    <string name="action_delete_count">Poista (%1$d)</string>
+    <string name="action_cancel">Peruuta</string>
+    <string name="delete_confirm_title_single">Poistetaanko tiedosto laitteelta?</string>
+    <string name="delete_confirm_title_multiple">Poistetaanko %1$d tiedostoa laitteelta?</string>
+    <string name="delete_confirm_body">Tiedosto poistetaan pysyvästi laitteelta eikä sitä voi palauttaa.</string>
+    <string name="delete_success_single">Tiedosto poistettu laitteelta</string>
+    <string name="delete_success_multiple">%1$d tiedostoa poistettu laitteelta</string>
+    <string name="delete_error_message">Tiedoston poistaminen epäonnistui.</string>
+    <string name="delete_requires_permission">Poistaminen laitteelta vaatii median käyttöoikeuden.</string>
 </resources>

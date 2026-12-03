@@ -1,11 +1,13 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -15,8 +17,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,7 +34,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -39,6 +46,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -60,6 +68,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
+import com.example.data.DevicePhoto
 import com.example.data.PreviewMode
 import com.example.ui.GalleryPermissionState
 import com.example.ui.GalleryPermissions
@@ -74,6 +83,8 @@ import com.example.ui.components.MosaicGalleryView
 import com.example.ui.components.PartialAccessBanner
 import com.example.ui.components.PermissionRequestView
 import com.example.ui.components.PreviewModeSelector
+import com.example.util.DeleteStepResult
+import com.example.util.MediaDeleteHelper
 import com.example.util.ShareHelper
 import kotlinx.coroutines.launch
 
@@ -89,6 +100,10 @@ fun GalleryScreen(
     val coroutineScope = rememberCoroutineScope()
 
     var hasPromptedOnce by remember { mutableStateOf(false) }
+    var pendingConfirmDeleteItems by remember { mutableStateOf<List<DevicePhoto>?>(null) }
+    var pendingApproval by remember { mutableStateOf<DeleteStepResult.NeedsSystemApproval?>(null) }
+    var pendingLegacyWriteItems by remember { mutableStateOf<List<DevicePhoto>>(emptyList()) }
+    var pendingDeleteBatchKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -101,6 +116,127 @@ fun GalleryScreen(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris ->
         viewModel.onPickedFallbackPhotos(uris)
+    }
+
+    fun showDeleteMessage(message: String) {
+        coroutineScope.launch {
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    lateinit var launchSystemDeleteIntent: (DeleteStepResult.NeedsSystemApproval) -> Unit
+    lateinit var launchLegacyWritePermission: (List<DevicePhoto>) -> Unit
+
+    fun handleDeleteStepResult(result: DeleteStepResult, batchKeys: Set<String>) {
+        when (result) {
+            is DeleteStepResult.NeedsSystemApproval -> {
+                pendingApproval = result
+                launchSystemDeleteIntent(result)
+            }
+            is DeleteStepResult.Completed -> {
+                pendingDeleteBatchKeys = emptySet()
+                if (result.deletedCount > 0) {
+                    viewModel.onMediaDeleted(batchKeys)
+                    val msg = if (result.deletedCount == 1) {
+                        context.getString(R.string.delete_success_single)
+                    } else {
+                        context.getString(R.string.delete_success_multiple, result.deletedCount)
+                    }
+                    showDeleteMessage(msg)
+                } else {
+                    showDeleteMessage(context.getString(R.string.delete_error_message))
+                }
+            }
+            is DeleteStepResult.NeedsLegacyWritePermission -> {
+                launchLegacyWritePermission(result.items)
+            }
+            DeleteStepResult.RequiresMediaAccess -> {
+                pendingDeleteBatchKeys = emptySet()
+                showDeleteMessage(context.getString(R.string.delete_requires_permission))
+            }
+            DeleteStepResult.Failed -> {
+                pendingDeleteBatchKeys = emptySet()
+                showDeleteMessage(context.getString(R.string.delete_error_message))
+            }
+        }
+    }
+
+    fun executeDelete(items: List<DevicePhoto>) {
+        if (items.isEmpty()) return
+        val batchKeys = items.mapTo(HashSet()) { it.uniqueKey }
+        pendingDeleteBatchKeys = batchKeys
+        coroutineScope.launch {
+            val result = MediaDeleteHelper.startDelete(context, items)
+            handleDeleteStepResult(result, batchKeys)
+        }
+    }
+
+    fun requestDelete(items: List<DevicePhoto>) {
+        if (items.isEmpty()) return
+        if (MediaDeleteHelper.needsInAppConfirmation()) {
+            pendingConfirmDeleteItems = items
+        } else {
+            executeDelete(items)
+        }
+    }
+
+    val deleteIntentSenderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { activityResult ->
+        val approval = pendingApproval
+        pendingApproval = null
+        if (activityResult.resultCode == Activity.RESULT_OK && approval != null) {
+            if (approval.isSingleStepBatch) {
+                val deletedKeys = approval.targetItems.mapTo(HashSet()) { it.uniqueKey }
+                val deletedCount = approval.targetItems.size
+                pendingDeleteBatchKeys = emptySet()
+                viewModel.onMediaDeleted(deletedKeys)
+                val msg = if (deletedCount == 1) {
+                    context.getString(R.string.delete_success_single)
+                } else {
+                    context.getString(R.string.delete_success_multiple, deletedCount)
+                }
+                showDeleteMessage(msg)
+            } else {
+                val batchKeys = pendingDeleteBatchKeys
+                coroutineScope.launch {
+                    val next = MediaDeleteHelper.continueApi29DeleteAfterApproval(
+                        context = context,
+                        remainingItems = approval.targetItems,
+                        deletedSoFar = approval.deletedSoFar
+                    )
+                    handleDeleteStepResult(next, batchKeys)
+                }
+            }
+        } else {
+            pendingDeleteBatchKeys = emptySet()
+        }
+    }
+
+    val legacyWritePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val itemsToDelete = pendingLegacyWriteItems
+        pendingLegacyWriteItems = emptyList()
+        if (granted && itemsToDelete.isNotEmpty()) {
+            executeDelete(itemsToDelete)
+        } else {
+            pendingDeleteBatchKeys = emptySet()
+            if (!granted) {
+                showDeleteMessage(context.getString(R.string.delete_requires_permission))
+            }
+        }
+    }
+
+    launchSystemDeleteIntent = { approval ->
+        deleteIntentSenderLauncher.launch(
+            IntentSenderRequest.Builder(approval.intentSender).build()
+        )
+    }
+
+    launchLegacyWritePermission = { items ->
+        pendingLegacyWriteItems = items
+        legacyWritePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
     }
 
     // Request photo and video access automatically on initial launch if not yet granted
@@ -146,7 +282,6 @@ fun GalleryScreen(
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 Column(
                     modifier = Modifier
@@ -181,6 +316,9 @@ fun GalleryScreen(
                                     }
                                 }
                             }
+                        },
+                        onDeleteSelectedClick = {
+                            requestDelete(uiState.selectedPhotos)
                         },
                         onRefreshClick = { viewModel.refreshPermissionAndPhotos() }
                     )
@@ -255,7 +393,7 @@ fun GalleryScreen(
 
                     else -> {
                         val bottomContentPad = innerPadding.calculateBottomPadding() +
-                            if (uiState.isSelectionMode && uiState.selectedPhotoKeys.isNotEmpty()) 84.dp else 0.dp
+                            if (uiState.isSelectionMode && uiState.selectedPhotoKeys.isNotEmpty()) 88.dp else 0.dp
 
                         AnimatedContent(
                             targetState = uiState.selectedMode,
@@ -295,6 +433,9 @@ fun GalleryScreen(
                                         onPhotoLongClick = { key -> viewModel.onPhotoLongPressed(key) },
                                         onSharePhoto = { media ->
                                             ShareHelper.sharePhotos(context, listOf(media))
+                                        },
+                                        onDeletePhoto = { media ->
+                                            requestDelete(listOf(media))
                                         }
                                     )
                                 }
@@ -315,6 +456,9 @@ fun GalleryScreen(
                                         onPhotoLongClick = { key -> viewModel.onPhotoLongPressed(key) },
                                         onSharePhoto = { media ->
                                             ShareHelper.sharePhotos(context, listOf(media))
+                                        },
+                                        onDeletePhoto = { media ->
+                                            requestDelete(listOf(media))
                                         }
                                     )
                                 }
@@ -325,38 +469,69 @@ fun GalleryScreen(
             }
         }
 
-        // Floating multi-select Share bar at the bottom
+        // Floating multi-select Share & Delete action bar at the bottom
         AnimatedVisibility(
-            visible = uiState.isSelectionMode && uiState.selectedPhotoKeys.isNotEmpty(),
+            visible = uiState.isSelectionMode &&
+                uiState.selectedPhotoKeys.isNotEmpty() &&
+                uiState.viewerPhotoIndex == null,
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 20.dp)
+                .padding(horizontal = 16.dp, vertical = 20.dp)
         ) {
-            ExtendedFloatingActionButton(
-                onClick = { ShareHelper.sharePhotos(context, uiState.selectedPhotos) },
-                shape = CircleShape,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier
-                    .heightIn(min = 52.dp)
-                    .testTag("floating_share_button")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Share,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(
-                        R.string.action_share_count,
-                        uiState.selectedPhotoKeys.size
-                    ),
-                    style = MaterialTheme.typography.labelLarge
-                )
+                ExtendedFloatingActionButton(
+                    onClick = { requestDelete(uiState.selectedPhotos) },
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier
+                        .heightIn(min = 52.dp)
+                        .testTag("floating_delete_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Delete,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.action_delete_count,
+                            uiState.selectedPhotoKeys.size
+                        ),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+
+                ExtendedFloatingActionButton(
+                    onClick = { ShareHelper.sharePhotos(context, uiState.selectedPhotos) },
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier
+                        .heightIn(min = 52.dp)
+                        .testTag("floating_share_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.action_share_count,
+                            uiState.selectedPhotoKeys.size
+                        ),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
             }
         }
 
@@ -374,9 +549,70 @@ fun GalleryScreen(
                     showDetailsSheet = uiState.showPhotoDetailsSheet,
                     onToggleDetails = { show -> viewModel.setShowPhotoDetails(show) },
                     onSharePhoto = { media -> ShareHelper.sharePhotos(context, listOf(media)) },
+                    onDeletePhoto = { media -> requestDelete(listOf(media)) },
                     onDismiss = { viewModel.closeViewer() }
                 )
             }
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(
+                    bottom = when {
+                        uiState.viewerPhotoIndex != null -> 88.dp
+                        uiState.isSelectionMode && uiState.selectedPhotoKeys.isNotEmpty() -> 84.dp
+                        else -> 12.dp
+                    }
+                )
+        )
+
+        val confirmItems = pendingConfirmDeleteItems
+        if (confirmItems != null) {
+            val titleText = if (confirmItems.size == 1) {
+                stringResource(R.string.delete_confirm_title_single)
+            } else {
+                stringResource(R.string.delete_confirm_title_multiple, confirmItems.size)
+            }
+            AlertDialog(
+                onDismissRequest = { pendingConfirmDeleteItems = null },
+                title = {
+                    Text(
+                        text = titleText,
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                },
+                text = {
+                    Text(
+                        text = stringResource(R.string.delete_confirm_body),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            pendingConfirmDeleteItems = null
+                            executeDelete(confirmItems)
+                        },
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        ),
+                        modifier = Modifier.testTag("confirm_delete_dialog_button")
+                    ) {
+                        Text(text = stringResource(R.string.action_delete))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { pendingConfirmDeleteItems = null },
+                        modifier = Modifier.testTag("cancel_delete_dialog_button")
+                    ) {
+                        Text(text = stringResource(R.string.action_cancel))
+                    }
+                }
+            )
         }
     }
 }

@@ -62,10 +62,15 @@ class GalleryViewModel(
                 val refreshed = photoRepository.loadDevicePhotos()
                 _uiState.update { state ->
                     val clampedFilmstrip = if (refreshed.isEmpty()) 0 else state.activeFilmstripIndex.coerceIn(0, refreshed.lastIndex)
+                    val clampedViewer = state.viewerPhotoIndex?.let { idx ->
+                        if (refreshed.isEmpty()) null else idx.coerceIn(0, refreshed.lastIndex)
+                    }
                     state.copy(
                         isLoading = false,
                         devicePhotos = refreshed,
-                        activeFilmstripIndex = clampedFilmstrip
+                        activeFilmstripIndex = clampedFilmstrip,
+                        viewerPhotoIndex = clampedViewer,
+                        showPhotoDetailsSheet = if (clampedViewer == null) false else state.showPhotoDetailsSheet
                     )
                 }
             }
@@ -79,12 +84,17 @@ class GalleryViewModel(
                     val validKeys = mediaList.mapTo(HashSet(mediaList.size)) { it.uniqueKey }
                     val prunedSelection = state.selectedPhotoKeys.intersect(validKeys)
                     val clampedFilmstrip = if (mediaList.isEmpty()) 0 else state.activeFilmstripIndex.coerceIn(0, mediaList.lastIndex)
+                    val clampedViewer = state.viewerPhotoIndex?.let { idx ->
+                        if (mediaList.isEmpty()) null else idx.coerceIn(0, mediaList.lastIndex)
+                    }
                     state.copy(
                         isLoading = false,
                         devicePhotos = mediaList,
                         selectedPhotoKeys = prunedSelection,
                         isSelectionMode = state.isSelectionMode && prunedSelection.isNotEmpty(),
-                        activeFilmstripIndex = clampedFilmstrip
+                        activeFilmstripIndex = clampedFilmstrip,
+                        viewerPhotoIndex = clampedViewer,
+                        showPhotoDetailsSheet = if (clampedViewer == null) false else state.showPhotoDetailsSheet
                     )
                 }
             }
@@ -168,6 +178,36 @@ class GalleryViewModel(
 
     fun setShowPhotoDetails(show: Boolean) {
         _uiState.update { it.copy(showPhotoDetailsSheet = show) }
+    }
+
+    fun onMediaDeleted(deletedKeys: Set<String>) {
+        if (deletedKeys.isNotEmpty()) {
+            _uiState.update { state ->
+                val remainingDevice = state.devicePhotos.filterNot { it.uniqueKey in deletedKeys }
+                val remainingPicked = state.pickedPhotos.filterNot { it.uniqueKey in deletedKeys }
+                val remainingDisplayed = if (remainingDevice.isNotEmpty()) remainingDevice else remainingPicked
+                val clampedFilmstrip = if (remainingDisplayed.isEmpty()) {
+                    0
+                } else {
+                    state.activeFilmstripIndex.coerceIn(0, remainingDisplayed.lastIndex)
+                }
+                val clampedViewer = state.viewerPhotoIndex?.let { idx ->
+                    if (remainingDisplayed.isEmpty()) null else idx.coerceIn(0, remainingDisplayed.lastIndex)
+                }
+                state.copy(
+                    devicePhotos = remainingDevice,
+                    pickedPhotos = remainingPicked,
+                    isSelectionMode = false,
+                    selectedPhotoKeys = emptySet(),
+                    activeFilmstripIndex = clampedFilmstrip,
+                    viewerPhotoIndex = clampedViewer,
+                    showPhotoDetailsSheet = if (clampedViewer == null) false else state.showPhotoDetailsSheet
+                )
+            }
+        } else {
+            clearSelection()
+        }
+        refreshPermissionAndPhotos()
     }
 
     fun onPickedFallbackPhotos(uris: List<Uri>) {

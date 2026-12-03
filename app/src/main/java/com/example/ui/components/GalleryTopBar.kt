@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Refresh
@@ -44,6 +45,7 @@ fun GalleryTopBar(
     onSelectAllClick: () -> Unit,
     onClearSelectionClick: () -> Unit,
     onTopBarShareClick: () -> Unit,
+    onDeleteSelectedClick: () -> Unit,
     onRefreshClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -89,7 +91,7 @@ fun GalleryTopBar(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     IconButton(
                         onClick = onSelectAllClick,
@@ -100,6 +102,24 @@ fun GalleryTopBar(
                         Icon(
                             imageVector = Icons.Rounded.DoneAll,
                             contentDescription = stringResource(R.string.action_select_all)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onDeleteSelectedClick,
+                        enabled = selectedCount > 0,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("top_delete_selected_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = stringResource(R.string.action_delete),
+                            tint = if (selectedCount > 0) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            }
                         )
                     }
 

@@ -32,14 +32,17 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed as listItemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed as staggeredItemsIndexed
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -47,7 +50,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -82,6 +88,9 @@ fun GridGalleryView(
     onPhotoLongClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val gridState = rememberLazyGridState()
+    val hasScroll = gridState.canScrollForward || gridState.canScrollBackward
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val columns = when {
             maxWidth >= 840.dp -> 5
@@ -90,10 +99,11 @@ fun GridGalleryView(
         }
 
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(columns),
             contentPadding = PaddingValues(
                 start = 12.dp,
-                end = 12.dp,
+                end = if (hasScroll) 38.dp else 12.dp,
                 top = 8.dp,
                 bottom = bottomPadding + 16.dp
             ),
@@ -119,6 +129,16 @@ fun GridGalleryView(
                 )
             }
         }
+
+        VerticalFastScroller(
+            photos = photos,
+            firstVisibleIndex = { gridState.firstVisibleItemIndex },
+            visibleCount = { gridState.layoutInfo.visibleItemsInfo.size },
+            canScrollForward = { gridState.canScrollForward },
+            canScrollBackward = { gridState.canScrollBackward },
+            onScrollToIndex = { index -> gridState.scrollToItem(index) },
+            bottomPadding = bottomPadding
+        )
     }
 }
 
@@ -132,6 +152,9 @@ fun MosaicGalleryView(
     onPhotoLongClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val staggeredState = rememberLazyStaggeredGridState()
+    val hasScroll = staggeredState.canScrollForward || staggeredState.canScrollBackward
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val columns = when {
             maxWidth >= 840.dp -> 4
@@ -140,10 +163,11 @@ fun MosaicGalleryView(
         }
 
         LazyVerticalStaggeredGrid(
+            state = staggeredState,
             columns = StaggeredGridCells.Fixed(columns),
             contentPadding = PaddingValues(
                 start = 14.dp,
-                end = 14.dp,
+                end = if (hasScroll) 40.dp else 14.dp,
                 top = 8.dp,
                 bottom = bottomPadding + 16.dp
             ),
@@ -170,6 +194,16 @@ fun MosaicGalleryView(
                 )
             }
         }
+
+        VerticalFastScroller(
+            photos = photos,
+            firstVisibleIndex = { staggeredState.firstVisibleItemIndex },
+            visibleCount = { staggeredState.layoutInfo.visibleItemsInfo.size },
+            canScrollForward = { staggeredState.canScrollForward },
+            canScrollBackward = { staggeredState.canScrollBackward },
+            onScrollToIndex = { index -> staggeredState.scrollToItem(index) },
+            bottomPadding = bottomPadding
+        )
     }
 }
 
@@ -182,39 +216,57 @@ fun CardsGalleryView(
     onPhotoClick: (Int) -> Unit,
     onPhotoLongClick: (String) -> Unit,
     onSharePhoto: (DevicePhoto) -> Unit,
+    onDeletePhoto: (DevicePhoto) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LazyColumn(
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = 8.dp,
-            bottom = bottomPadding + 20.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("gallery_cards_view")
-    ) {
-        listItemsIndexed(
-            items = photos,
-            key = { _, photo -> photo.uniqueKey }
-        ) { index, photo ->
-            val isSelected = photo.uniqueKey in selectedPhotoKeys
-            PhotoFeedCard(
-                photo = photo,
-                isSelectionMode = isSelectionMode,
-                isSelected = isSelected,
-                onClick = { onPhotoClick(index) },
-                onLongClick = { onPhotoLongClick(photo.uniqueKey) },
-                onShareClick = { onSharePhoto(photo) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 620.dp)
-                    .testTag("card_photo_$index")
-            )
+    val listState = rememberLazyListState()
+    val hasScroll = listState.canScrollForward || listState.canScrollBackward
+
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = if (hasScroll) 42.dp else 16.dp,
+                top = 8.dp,
+                bottom = bottomPadding + 20.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("gallery_cards_view")
+        ) {
+            listItemsIndexed(
+                items = photos,
+                key = { _, photo -> photo.uniqueKey }
+            ) { index, photo ->
+                val isSelected = photo.uniqueKey in selectedPhotoKeys
+                PhotoFeedCard(
+                    photo = photo,
+                    isSelectionMode = isSelectionMode,
+                    isSelected = isSelected,
+                    onClick = { onPhotoClick(index) },
+                    onLongClick = { onPhotoLongClick(photo.uniqueKey) },
+                    onShareClick = { onSharePhoto(photo) },
+                    onDeleteClick = { onDeletePhoto(photo) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 620.dp)
+                        .testTag("card_photo_$index")
+                )
+            }
         }
+
+        VerticalFastScroller(
+            photos = photos,
+            firstVisibleIndex = { listState.firstVisibleItemIndex },
+            visibleCount = { listState.layoutInfo.visibleItemsInfo.size },
+            canScrollForward = { listState.canScrollForward },
+            canScrollBackward = { listState.canScrollBackward },
+            onScrollToIndex = { index -> listState.scrollToItem(index) },
+            bottomPadding = bottomPadding
+        )
     }
 }
 
@@ -229,6 +281,7 @@ fun FilmstripGalleryView(
     onOpenHeroFullscreen: (Int) -> Unit,
     onPhotoLongClick: (String) -> Unit,
     onSharePhoto: (DevicePhoto) -> Unit,
+    onDeletePhoto: (DevicePhoto) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (photos.isEmpty()) return
@@ -364,23 +417,44 @@ fun FilmstripGalleryView(
 
                                 Spacer(modifier = Modifier.width(12.dp))
 
-                                Button(
-                                    onClick = { onSharePhoto(activePhoto) },
-                                    shape = RoundedCornerShape(24.dp),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("filmstrip_share_button")
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Share,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = stringResource(R.string.action_share),
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
+                                    IconButton(
+                                        onClick = { onDeletePhoto(activePhoto) },
+                                        colors = IconButtonDefaults.iconButtonColors(
+                                            containerColor = Color.Black.copy(alpha = 0.45f),
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("filmstrip_delete_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Delete,
+                                            contentDescription = stringResource(R.string.action_delete)
+                                        )
+                                    }
+
+                                    Button(
+                                        onClick = { onSharePhoto(activePhoto) },
+                                        shape = RoundedCornerShape(24.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("filmstrip_share_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Share,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.action_share),
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -504,6 +578,7 @@ private fun PhotoFeedCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onShareClick: () -> Unit,
+    onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -622,23 +697,44 @@ private fun PhotoFeedCard(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                FilledTonalButton(
-                    onClick = onShareClick,
-                    shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("card_share_button_${photo.uniqueKey}")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Share,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.action_share),
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                    FilledTonalIconButton(
+                        onClick = onDeleteClick,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("card_delete_button_${photo.uniqueKey}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = stringResource(R.string.action_delete)
+                        )
+                    }
+
+                    FilledTonalButton(
+                        onClick = onShareClick,
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("card_share_button_${photo.uniqueKey}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_share),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
         }
