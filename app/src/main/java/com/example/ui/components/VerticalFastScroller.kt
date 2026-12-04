@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -27,13 +28,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -48,17 +52,19 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.data.DevicePhoto
 import com.example.util.ShareHelper
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
 fun VerticalFastScroller(
     photos: List<DevicePhoto>,
-    firstVisibleIndex: () -> Int,
-    visibleCount: () -> Int,
+    scrollFraction: () -> Float,
     canScrollForward: () -> Boolean,
     canScrollBackward: () -> Boolean,
-    onScrollToIndex: suspend (Int) -> Unit,
+    onScrollToFraction: suspend (Float) -> Unit,
+    onScrubbingChange: (Boolean) -> Unit,
     bottomPadding: Dp,
     modifier: Modifier = Modifier
 ) {
@@ -68,33 +74,60 @@ fun VerticalFastScroller(
         }
     }
 
-    if (!isScrollable) return
+    if (!isScrollable) {
+        LaunchedEffect(Unit) {
+            onScrubbingChange(false)
+        }
+        return
+    }
 
     val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
 
     var isDragging by remember { mutableStateOf(false) }
+    var isActivelyScrubbing by remember { mutableStateOf(false) }
+    var lastMoveTimestampMs by remember { mutableLongStateOf(0L) }
     val dragFractionState = remember { mutableFloatStateOf(0f) }
-    val dragVisibleCountState = remember { mutableIntStateOf(1) }
-    val lastRequestedIndexState = remember { mutableIntStateOf(-1) }
-    val scrollChannel = remember { Channel<Int>(Channel.CONFLATED) }
+    val dragGenerationState = remember { mutableIntStateOf(0) }
 
-    // Coalesce rapid drag events to at most one scrollToItem per vsync frame
-    LaunchedEffect(scrollChannel) {
-        for (targetIndex in scrollChannel) {
-            onScrollToIndex(targetIndex)
+    DisposableEffect(Unit) {
+        onDispose { onScrubbingChange(false) }
+    }
+
+    LaunchedEffect(isActivelyScrubbing) {
+        onScrubbingChange(isActivelyScrubbing)
+    }
+
+    // Pause-to-peek: if user holds handle still for 160ms, clear scrubbing state so thumbnails load
+    LaunchedEffect(isDragging, lastMoveTimestampMs) {
+        if (!isDragging) {
+            isActivelyScrubbing = false
+        } else {
+            delay(160L)
+            isActivelyScrubbing = false
+        }
+    }
+
+    // Apply handle drag scroll once per vsync frame with zero channel queuing lag
+    LaunchedEffect(isDragging) {
+        if (!isDragging) return@LaunchedEffect
+        var lastProcessedGen = -1
+        while (isDragging) {
+            val gen = dragGenerationState.intValue
+            if (gen != lastProcessedGen) {
+                lastProcessedGen = gen
+                onScrollToFraction(dragFractionState.floatValue)
+            }
             withFrameNanos { }
         }
     }
 
     val listFractionState = remember(photos.size) {
         derivedStateOf {
-            val total = photos.size
-            val visible = visibleCount().coerceAtLeast(1)
-            val maxFirst = (total - visible).coerceAtLeast(1)
             when {
                 !canScrollBackward() -> 0f
                 !canScrollForward() -> 1f
-                else -> (firstVisibleIndex().toFloat() / maxFirst.toFloat()).coerceIn(0f, 1f)
+                else -> scrollFraction().coerceIn(0f, 1f)
             }
         }
     }
@@ -148,20 +181,14 @@ fun VerticalFastScroller(
             label = "fast_scroll_icon_tint"
         )
 
-        fun scrollToFraction(fraction: Float, stableVisibleCount: Int) {
+        fun updateDragFraction(fraction: Float) {
             val clamped = fraction.coerceIn(0f, 1f)
+            val prev = dragFractionState.floatValue
             dragFractionState.floatValue = clamped
-            val total = photos.size
-            if (total <= 1) return
-            val maxFirst = (total - stableVisibleCount.coerceAtLeast(1)).coerceAtLeast(1)
-            val target = if (clamped >= 0.995f) {
-                total - 1
-            } else {
-                (clamped * maxFirst).roundToInt().coerceIn(0, total - 1)
-            }
-            if (target != lastRequestedIndexState.intValue) {
-                lastRequestedIndexState.intValue = target
-                scrollChannel.trySend(target)
+            dragGenerationState.intValue++
+            if (abs(clamped - prev) > 0.0005f || !isActivelyScrubbing) {
+                isActivelyScrubbing = true
+                lastMoveTimestampMs = SystemClock.uptimeMillis()
             }
         }
 
@@ -184,33 +211,40 @@ fun VerticalFastScroller(
                     detectTapGestures { tapOffset ->
                         val fraction = ((tapOffset.y - thumbHeightPx / 2f) / usableTravelPx)
                             .coerceIn(0f, 1f)
-                        lastRequestedIndexState.intValue = -1
-                        scrollToFraction(fraction, visibleCount().coerceAtLeast(1))
+                        dragFractionState.floatValue = fraction
+                        coroutineScope.launch {
+                            onScrollToFraction(fraction)
+                        }
                     }
                 }
                 .pointerInput(photos.size, usableTravelPx) {
                     detectVerticalDragGestures(
                         onDragStart = { startOffset ->
-                            dragVisibleCountState.intValue = visibleCount().coerceAtLeast(1)
-                            lastRequestedIndexState.intValue = -1
-                            isDragging = true
                             val fraction = ((startOffset.y - thumbHeightPx / 2f) / usableTravelPx)
                                 .coerceIn(0f, 1f)
-                            scrollToFraction(fraction, dragVisibleCountState.intValue)
+                            dragFractionState.floatValue = fraction
+                            dragGenerationState.intValue++
+                            isDragging = true
+                            isActivelyScrubbing = true
+                            lastMoveTimestampMs = SystemClock.uptimeMillis()
                         },
                         onVerticalDrag = { change, _ ->
                             change.consume()
                             val fraction = ((change.position.y - thumbHeightPx / 2f) / usableTravelPx)
                                 .coerceIn(0f, 1f)
-                            scrollToFraction(fraction, dragVisibleCountState.intValue)
+                            updateDragFraction(fraction)
                         },
                         onDragEnd = {
-                            isDragging = false
-                            lastRequestedIndexState.intValue = -1
+                            val settledFraction = dragFractionState.floatValue
+                            isActivelyScrubbing = false
+                            coroutineScope.launch {
+                                onScrollToFraction(settledFraction)
+                                isDragging = false
+                            }
                         },
                         onDragCancel = {
+                            isActivelyScrubbing = false
                             isDragging = false
-                            lastRequestedIndexState.intValue = -1
                         }
                     )
                 }

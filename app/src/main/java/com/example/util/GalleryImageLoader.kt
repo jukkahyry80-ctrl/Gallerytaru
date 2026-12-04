@@ -4,6 +4,9 @@ import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -20,11 +23,15 @@ import coil.fetch.Fetcher
 import coil.memory.MemoryCache
 import coil.request.Options
 import coil.size.pxOrElse
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import java.util.Collections
 
 object GalleryImageLoader {
     const val PARAM_IS_VIDEO = "is_video"
@@ -41,17 +48,18 @@ object GalleryImageLoader {
                 ImageLoader.Builder(appContext)
                     .memoryCache {
                         MemoryCache.Builder(appContext)
-                            .maxSizePercent(0.32)
+                            .maxSizePercent(0.35)
                             .build()
                     }
                     .diskCache {
                         DiskCache.Builder()
                             .directory(appContext.cacheDir.resolve("coil_thumb_cache"))
-                            .maxSizeBytes(150L * 1024L * 1024L)
+                            .maxSizeBytes(180L * 1024L * 1024L)
                             .build()
                     }
-                    .fetcherDispatcher(Dispatchers.IO.limitedParallelism(4))
-                    .decoderDispatcher(Dispatchers.Default.limitedParallelism(3))
+                    .fetcherDispatcher(Dispatchers.IO.limitedParallelism(8))
+                    .decoderDispatcher(Dispatchers.Default.limitedParallelism(4))
+                    .allowHardware(false)
                     .respectCacheHeaders(false)
                     .components {
                         add(MediaThumbnailFetcher.Factory(appContext))
@@ -60,6 +68,10 @@ object GalleryImageLoader {
                     .also { instance = it }
             }
         }
+    }
+
+    fun getMemoryCachedBitmap(imageLoader: ImageLoader, memoryCacheKey: String): Bitmap? {
+        return imageLoader.memoryCache?.get(MemoryCache.Key(memoryCacheKey))?.bitmap
     }
 }
 
@@ -72,8 +84,8 @@ private class MediaThumbnailFetcher(
 ) : Fetcher {
 
     override suspend fun fetch(): FetchResult? {
-        val targetW = options.size.width.pxOrElse { 360 }.coerceIn(96, 1080)
-        val targetH = options.size.height.pxOrElse { 360 }.coerceIn(96, 1080)
+        val targetW = options.size.width.pxOrElse { 256 }.coerceIn(96, 1080)
+        val targetH = options.size.height.pxOrElse { 256 }.coerceIn(96, 1080)
         val diskKey = options.diskCacheKey
 
         // 1. Fast disk-cache hit for pre-resized thumbnails
@@ -96,7 +108,7 @@ private class MediaThumbnailFetcher(
             signal.cancel()
         }
 
-        val bitmap = try {
+        val rawBitmap = try {
             if (isVideo) {
                 loadVideoThumbnail(targetW, targetH, signal)
             } else {
@@ -108,14 +120,16 @@ private class MediaThumbnailFetcher(
 
         currentCoroutineContext().ensureActive()
 
+        val bitmap = rawBitmap?.let { normalizeThumbnailBitmap(it, targetW, targetH, options.config) }
         if (bitmap == null) {
-            // For non-video photos where OS loadThumbnail returned null (e.g. third-party URIs),
-            // let Coil's built-in ContentUriFetcher handle full decoding if needed?
-            // Actually Coil won't fall through once a Fetcher returns null unless Factory returns null,
-            // so decode safely inline as fallback for photos:
-            val fallback = if (!isVideo) decodeFallbackPhotoBitmap(targetW, targetH) else null
+            val fallback = if (!isVideo) {
+                decodeFallbackPhotoBitmap(targetW, targetH)
+                    ?.let { normalizeThumbnailBitmap(it, targetW, targetH, options.config) }
+            } else {
+                null
+            }
             if (fallback == null) return null
-            if (diskKey != null) writeToDiskCache(diskKey, fallback)
+            scheduleDiskCacheWrite(diskKey, fallback)
             return DrawableResult(
                 drawable = BitmapDrawable(context.resources, fallback),
                 isSampled = true,
@@ -123,9 +137,8 @@ private class MediaThumbnailFetcher(
             )
         }
 
-        if (diskKey != null) {
-            writeToDiskCache(diskKey, bitmap)
-        }
+        // Persist asynchronously so the UI renders immediately without waiting on JPEG compression
+        scheduleDiskCacheWrite(diskKey, bitmap)
 
         return DrawableResult(
             drawable = BitmapDrawable(context.resources, bitmap),
@@ -134,25 +147,85 @@ private class MediaThumbnailFetcher(
         )
     }
 
+    private fun normalizeThumbnailBitmap(
+        source: Bitmap,
+        targetW: Int,
+        targetH: Int,
+        preferredConfig: Bitmap.Config
+    ): Bitmap {
+        val srcW = source.width
+        val srcH = source.height
+        if (srcW <= 0 || srcH <= 0) return source
+
+        val maxAllowedW = (targetW * 1.35f).toInt().coerceAtLeast(targetW)
+        val maxAllowedH = (targetH * 1.35f).toInt().coerceAtLeast(targetH)
+        val needsDownscale = srcW > maxAllowedW || srcH > maxAllowedH
+        val targetConfig = if (preferredConfig == Bitmap.Config.RGB_565 && !source.hasAlpha()) {
+            Bitmap.Config.RGB_565
+        } else if (source.config == Bitmap.Config.HARDWARE) {
+            Bitmap.Config.ARGB_8888
+        } else {
+            source.config ?: Bitmap.Config.ARGB_8888
+        }
+
+        if (!needsDownscale && source.config == targetConfig) {
+            return source
+        }
+
+        val scale = if (needsDownscale) {
+            minOf(targetW.toFloat() / srcW.toFloat(), targetH.toFloat() / srcH.toFloat())
+                .coerceAtMost(1f)
+        } else {
+            1f
+        }
+        val outW = (srcW * scale).toInt().coerceAtLeast(1)
+        val outH = (srcH * scale).toInt().coerceAtLeast(1)
+
+        return runCatching {
+            val out = Bitmap.createBitmap(outW, outH, targetConfig)
+            val canvas = Canvas(out)
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+            canvas.drawBitmap(source, null, Rect(0, 0, outW, outH), paint)
+            out
+        }.getOrElse { source }
+    }
+
     private fun readFromDiskCache(key: String, config: Bitmap.Config): Bitmap? {
         val diskCache = imageLoader.diskCache ?: return null
         return runCatching {
             diskCache.openSnapshot(key)?.use { snapshot ->
                 val decodeOpts = BitmapFactory.Options().apply {
-                    inPreferredConfig = config
+                    inPreferredConfig = if (config == Bitmap.Config.RGB_565) {
+                        Bitmap.Config.RGB_565
+                    } else {
+                        Bitmap.Config.ARGB_8888
+                    }
                 }
                 BitmapFactory.decodeFile(snapshot.data.toFile().path, decodeOpts)
             }
         }.getOrNull()
     }
 
-    private fun writeToDiskCache(key: String, bitmap: Bitmap) {
+    private fun scheduleDiskCacheWrite(key: String?, bitmap: Bitmap) {
+        if (key == null) return
         val diskCache = imageLoader.diskCache ?: return
+        if (!inFlightDiskWrites.add(key)) return
+        diskWriteScope.launch {
+            try {
+                writeToDiskCache(diskCache, key, bitmap)
+            } finally {
+                inFlightDiskWrites.remove(key)
+            }
+        }
+    }
+
+    private fun writeToDiskCache(diskCache: DiskCache, key: String, bitmap: Bitmap) {
+        if (bitmap.isRecycled) return
         runCatching {
             val editor = diskCache.openEditor(key) ?: return
             try {
                 editor.data.toFile().outputStream().buffered().use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 86, out)
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 84, out)
                 }
                 editor.commit()
             } catch (_: Throwable) {
@@ -195,7 +268,11 @@ private class MediaThumbnailFetcher(
 
             val decodeOpts = BitmapFactory.Options().apply {
                 inSampleSize = inSample
-                inPreferredConfig = options.config
+                inPreferredConfig = if (options.config == Bitmap.Config.RGB_565) {
+                    Bitmap.Config.RGB_565
+                } else {
+                    Bitmap.Config.ARGB_8888
+                }
             }
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, decodeOpts)
@@ -240,6 +317,15 @@ private class MediaThumbnailFetcher(
                 retriever.release()
             }
         }.getOrNull()
+    }
+
+    companion object {
+        @OptIn(ExperimentalCoroutinesApi::class)
+        private val diskWriteScope = CoroutineScope(
+            SupervisorJob() + Dispatchers.IO.limitedParallelism(2)
+        )
+        private val inFlightDiskWrites: MutableSet<String> =
+            Collections.synchronizedSet(HashSet())
     }
 
     class Factory(private val context: Context) : Fetcher.Factory<Uri> {

@@ -31,6 +31,7 @@ class GalleryViewModel(
     val uiState: StateFlow<GalleryUiState> = _uiState.asStateFlow()
 
     private var observationJob: Job? = null
+    private var pendingClearSelectionAfterShare = false
 
     init {
         viewModelScope.launch {
@@ -38,6 +39,29 @@ class GalleryViewModel(
                 _uiState.update { it.copy(selectedMode = savedMode) }
             }
         }
+        refreshPermissionAndPhotos()
+    }
+
+    fun markShareInitiatedFromSelection() {
+        val state = _uiState.value
+        if (state.isSelectionMode || state.selectedPhotoKeys.isNotEmpty()) {
+            pendingClearSelectionAfterShare = true
+        }
+    }
+
+    fun cancelPendingShareClear() {
+        pendingClearSelectionAfterShare = false
+    }
+
+    fun onReturnedFromShare() {
+        if (pendingClearSelectionAfterShare) {
+            pendingClearSelectionAfterShare = false
+            clearSelection()
+        }
+    }
+
+    fun onAppResumed() {
+        onReturnedFromShare()
         refreshPermissionAndPhotos()
     }
 
@@ -61,6 +85,9 @@ class GalleryViewModel(
             viewModelScope.launch {
                 val refreshed = photoRepository.loadDevicePhotos()
                 _uiState.update { state ->
+                    if (state.devicePhotos == refreshed && !state.isLoading) {
+                        return@update state
+                    }
                     val clampedFilmstrip = if (refreshed.isEmpty()) 0 else state.activeFilmstripIndex.coerceIn(0, refreshed.lastIndex)
                     val clampedViewer = state.viewerPhotoIndex?.let { idx ->
                         if (refreshed.isEmpty()) null else idx.coerceIn(0, refreshed.lastIndex)
@@ -81,6 +108,9 @@ class GalleryViewModel(
         observationJob = viewModelScope.launch {
             photoRepository.observeDevicePhotos().collect { mediaList ->
                 _uiState.update { state ->
+                    if (state.devicePhotos == mediaList && !state.isLoading) {
+                        return@update state
+                    }
                     val validKeys = mediaList.mapTo(HashSet(mediaList.size)) { it.uniqueKey }
                     val prunedSelection = state.selectedPhotoKeys.intersect(validKeys)
                     val clampedFilmstrip = if (mediaList.isEmpty()) 0 else state.activeFilmstripIndex.coerceIn(0, mediaList.lastIndex)
@@ -91,7 +121,7 @@ class GalleryViewModel(
                         isLoading = false,
                         devicePhotos = mediaList,
                         selectedPhotoKeys = prunedSelection,
-                        isSelectionMode = state.isSelectionMode && prunedSelection.isNotEmpty(),
+                        isSelectionMode = if (state.selectedPhotoKeys.isEmpty()) state.isSelectionMode else prunedSelection.isNotEmpty(),
                         activeFilmstripIndex = clampedFilmstrip,
                         viewerPhotoIndex = clampedViewer,
                         showPhotoDetailsSheet = if (clampedViewer == null) false else state.showPhotoDetailsSheet

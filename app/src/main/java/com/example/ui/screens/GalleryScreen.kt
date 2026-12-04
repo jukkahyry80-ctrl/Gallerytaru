@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -116,6 +117,36 @@ fun GalleryScreen(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris ->
         viewModel.onPickedFallbackPhotos(uris)
+    }
+
+    val shareChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.onReturnedFromShare()
+    }
+
+    fun launchSelectionShare(items: List<DevicePhoto>) {
+        if (items.isEmpty()) return
+        val chooser = ShareHelper.buildShareChooserIntent(context, items)
+        if (chooser == null) {
+            Toast.makeText(
+                context,
+                context.getString(R.string.share_error_message),
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        viewModel.markShareInitiatedFromSelection()
+        runCatching {
+            shareChooserLauncher.launch(chooser)
+        }.onFailure {
+            viewModel.cancelPendingShareClear()
+            Toast.makeText(
+                context,
+                context.getString(R.string.share_error_message),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     fun showDeleteMessage(message: String) {
@@ -247,11 +278,11 @@ fun GalleryScreen(
         }
     }
 
-    // Refresh media and permissions when returning from Settings or another app
+    // Refresh media/permissions and clear pending post-share selection when returning to the app
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshPermissionAndPhotos()
+                viewModel.onAppResumed()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -301,7 +332,7 @@ fun GalleryScreen(
                         onTopBarShareClick = {
                             when {
                                 uiState.isSelectionMode -> {
-                                    ShareHelper.sharePhotos(context, uiState.selectedPhotos)
+                                    launchSelectionShare(uiState.selectedPhotos)
                                 }
                                 uiState.selectedMode == PreviewMode.FILMSTRIP && activeFilmMedia != null -> {
                                     ShareHelper.sharePhotos(context, listOf(activeFilmMedia))
@@ -506,7 +537,7 @@ fun GalleryScreen(
                 }
 
                 ExtendedFloatingActionButton(
-                    onClick = { ShareHelper.sharePhotos(context, uiState.selectedPhotos) },
+                    onClick = { launchSelectionShare(uiState.selectedPhotos) },
                     shape = CircleShape,
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,

@@ -14,75 +14,66 @@ import java.util.concurrent.TimeUnit
 
 object ShareHelper {
 
-    fun sharePhotos(context: Context, photos: List<DevicePhoto>) {
-        if (photos.isEmpty()) return
-
-        if (photos.size == 1) {
-            shareSingleMedia(context, photos.first())
-        } else {
-            shareMultipleMedia(context, photos)
-        }
+    fun sharePhotos(context: Context, photos: List<DevicePhoto>): Boolean {
+        val chooser = buildShareChooserIntent(context, photos) ?: return false
+        return launchChooser(context, chooser)
     }
 
-    private fun shareSingleMedia(context: Context, media: DevicePhoto) {
-        val defaultMime = if (media.isVideo) "video/*" else "image/*"
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = media.mimeType.ifBlank { defaultMime }
-            putExtra(Intent.EXTRA_STREAM, media.contentUri)
-            clipData = ClipData.newRawUri(media.displayName, media.contentUri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        launchChooser(
-            context = context,
-            intent = sendIntent,
-            title = context.getString(R.string.share_chooser_title)
-        )
-    }
+    fun buildShareChooserIntent(context: Context, photos: List<DevicePhoto>): Intent? {
+        if (photos.isEmpty()) return null
 
-    private fun shareMultipleMedia(context: Context, items: List<DevicePhoto>) {
-        val uris = ArrayList(items.map { it.contentUri })
-        val clipData = ClipData.newRawUri(items.first().displayName, items.first().contentUri).apply {
-            for (i in 1 until items.size) {
-                addItem(ClipData.Item(items[i].contentUri))
-            }
-        }
-        val hasImages = items.any { !it.isVideo }
-        val hasVideos = items.any { it.isVideo }
-        val mimeType = when {
-            hasImages && hasVideos -> "*/*"
-            hasVideos -> "video/*"
-            else -> "image/*"
-        }
-
-        val sendIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-            type = mimeType
-            if (hasImages && hasVideos) {
-                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
-            }
-            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-            this.clipData = clipData
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        launchChooser(
-            context = context,
-            intent = sendIntent,
-            title = context.getString(R.string.share_multiple_chooser_title, items.size)
-        )
-    }
-
-    private fun launchChooser(context: Context, intent: Intent, title: String) {
-        runCatching {
-            val chooser = Intent.createChooser(intent, title).apply {
+        val (targetIntent, title) = if (photos.size == 1) {
+            val media = photos.first()
+            val defaultMime = if (media.isVideo) "video/*" else "image/*"
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = media.mimeType.ifBlank { defaultMime }
+                putExtra(Intent.EXTRA_STREAM, media.contentUri)
+                clipData = ClipData.newRawUri(media.displayName, media.contentUri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
+            sendIntent to context.getString(R.string.share_chooser_title)
+        } else {
+            val uris = ArrayList(photos.map { it.contentUri })
+            val clipData = ClipData.newRawUri(photos.first().displayName, photos.first().contentUri).apply {
+                for (i in 1 until photos.size) {
+                    addItem(ClipData.Item(photos[i].contentUri))
+                }
+            }
+            val hasImages = photos.any { !it.isVideo }
+            val hasVideos = photos.any { it.isVideo }
+            val mimeType = when {
+                hasImages && hasVideos -> "*/*"
+                hasVideos -> "video/*"
+                else -> "image/*"
+            }
+            val sendIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = mimeType
+                if (hasImages && hasVideos) {
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+                }
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                this.clipData = clipData
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            sendIntent to context.getString(R.string.share_multiple_chooser_title, photos.size)
+        }
+
+        return Intent.createChooser(targetIntent, title).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    private fun launchChooser(context: Context, chooser: Intent): Boolean {
+        return runCatching {
             context.startActivity(chooser)
+            true
         }.onFailure {
             Toast.makeText(
                 context,
                 context.getString(R.string.share_error_message),
                 Toast.LENGTH_SHORT
             ).show()
-        }
+        }.getOrDefault(false)
     }
 
     private val dateFormatter = object : ThreadLocal<SimpleDateFormat>() {
