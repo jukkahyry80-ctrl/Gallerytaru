@@ -327,8 +327,11 @@ fun FullscreenViewerOverlay(
                 DetailRow(
                     label = stringResource(R.string.detail_type),
                     value = stringResource(
-                        if (currentPhoto.isVideo) R.string.detail_type_video
-                        else R.string.detail_type_photo
+                        when {
+                            currentPhoto.isVideo -> R.string.detail_type_video
+                            currentPhoto.isGif -> R.string.detail_type_gif
+                            else -> R.string.detail_type_photo
+                        }
                     )
                 )
                 if (currentPhoto.isVideo && currentPhoto.durationMs > 0L) {
@@ -533,13 +536,14 @@ private fun ZoomablePhotoPage(
 ) {
     val context = LocalContext.current
     val imageLoader = remember(context) { GalleryImageLoader.get(context) }
-    val imageRequest = remember(photo.uniqueKey, photo.dateModifiedSeconds) {
+    val imageRequest = remember(photo.uniqueKey, photo.dateModifiedSeconds, photo.isGif) {
         ImageRequest.Builder(context)
             .data(photo.contentUri)
             .size(1920, 1920)
             .precision(Precision.INEXACT)
             .crossfade(false)
             .setParameter(GalleryImageLoader.PARAM_IS_VIDEO, photo.isVideo, null)
+            .setParameter(GalleryImageLoader.PARAM_IS_GIF, photo.isGif, null)
             .build()
     }
     var scale by remember(photo.uniqueKey) { mutableFloatStateOf(1f) }

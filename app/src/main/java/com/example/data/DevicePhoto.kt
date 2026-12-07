@@ -25,6 +25,12 @@ data class DevicePhoto(
     val isVideo: Boolean
         get() = mediaType == MediaType.VIDEO
 
+    val isGif: Boolean
+        get() = !isVideo && (
+            mimeType.equals("image/gif", ignoreCase = true) ||
+                displayName.endsWith(".gif", ignoreCase = true)
+            )
+
     val uniqueKey: String
         get() = "${mediaType.name}_$id"
 

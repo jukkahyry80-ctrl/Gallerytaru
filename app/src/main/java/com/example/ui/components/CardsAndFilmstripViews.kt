@@ -120,6 +120,7 @@ fun CardsGalleryView(
                 val prefetchEnd = (lastVisible + 3).coerceAtMost(photos.lastIndex)
                 for (i in (lastVisible + 1)..prefetchEnd) {
                     val p = photos[i]
+                    if (p.isGif) continue
                     val key = cardCacheKey(p)
                     if (GalleryImageLoader.getMemoryCachedBitmap(imageLoader, key) == null) {
                         imageLoader.enqueue(buildCardImageRequest(context, p, key))
@@ -230,18 +231,22 @@ fun FilmstripGalleryView(
     val context = LocalContext.current
     val imageLoader = remember(context) { GalleryImageLoader.get(context) }
 
-    val heroRequest = remember(activePhoto.uniqueKey, activePhoto.dateModifiedSeconds) {
+    val heroRequest = remember(activePhoto.uniqueKey, activePhoto.dateModifiedSeconds, activePhoto.isGif) {
         val key = "hero_${activePhoto.uniqueKey}_${activePhoto.dateModifiedSeconds}_1080"
-        ImageRequest.Builder(context)
+        val builder = ImageRequest.Builder(context)
             .data(activePhoto.contentUri)
             .size(1080, 1080)
             .precision(Precision.INEXACT)
             .crossfade(false)
-            .memoryCacheKey(key)
-            .diskCacheKey(key)
             .setParameter(GalleryImageLoader.PARAM_IS_VIDEO, activePhoto.isVideo, null)
-            .setParameter(GalleryImageLoader.PARAM_IS_THUMBNAIL, true, null)
-            .build()
+            .setParameter(GalleryImageLoader.PARAM_IS_GIF, activePhoto.isGif, null)
+        if (!activePhoto.isGif) {
+            builder
+                .memoryCacheKey(key)
+                .diskCacheKey(key)
+                .setParameter(GalleryImageLoader.PARAM_IS_THUMBNAIL, true, null)
+        }
+        builder.build()
     }
 
     LaunchedEffect(safeIndex) {
@@ -313,6 +318,12 @@ fun FilmstripGalleryView(
                                     modifier = Modifier.size(34.dp)
                                 )
                             }
+                        } else if (activePhoto.isGif) {
+                            GifBadge(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(14.dp)
+                            )
                         }
 
                         // Subtle bottom gradient scrim with title, Delete & Share CTAs
@@ -557,6 +568,12 @@ private fun PhotoFeedCard(
                             .align(Alignment.BottomStart)
                             .padding(12.dp)
                     )
+                } else if (photo.isGif) {
+                    GifBadge(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(12.dp)
+                    )
                 }
 
                 if (isSelectionMode) {
@@ -661,18 +678,22 @@ private fun buildCardImageRequest(
     photo: DevicePhoto,
     cacheKey: String
 ): ImageRequest {
-    return ImageRequest.Builder(context)
+    val builder = ImageRequest.Builder(context)
         .data(photo.contentUri)
         .size(640, 640)
         .precision(Precision.INEXACT)
         .scale(Scale.FILL)
-        .bitmapConfig(Bitmap.Config.RGB_565)
         .crossfade(false)
-        .memoryCacheKey(cacheKey)
-        .diskCacheKey(cacheKey)
         .setParameter(GalleryImageLoader.PARAM_IS_VIDEO, photo.isVideo, null)
-        .setParameter(GalleryImageLoader.PARAM_IS_THUMBNAIL, true, null)
-        .build()
+        .setParameter(GalleryImageLoader.PARAM_IS_GIF, photo.isGif, null)
+    if (!photo.isGif) {
+        builder
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .memoryCacheKey(cacheKey)
+            .diskCacheKey(cacheKey)
+            .setParameter(GalleryImageLoader.PARAM_IS_THUMBNAIL, true, null)
+    }
+    return builder.build()
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -696,20 +717,24 @@ private fun FilmstripThumbnail(
         else -> Color.Transparent
     }
 
-    val thumbRequest = remember(photo.uniqueKey, photo.dateModifiedSeconds) {
+    val thumbRequest = remember(photo.uniqueKey, photo.dateModifiedSeconds, photo.isGif) {
         val key = "strip_${photo.uniqueKey}_${photo.dateModifiedSeconds}_180"
-        ImageRequest.Builder(context)
+        val builder = ImageRequest.Builder(context)
             .data(photo.contentUri)
             .size(180, 180)
             .precision(Precision.INEXACT)
             .scale(Scale.FILL)
-            .bitmapConfig(Bitmap.Config.RGB_565)
             .crossfade(false)
-            .memoryCacheKey(key)
-            .diskCacheKey(key)
             .setParameter(GalleryImageLoader.PARAM_IS_VIDEO, photo.isVideo, null)
-            .setParameter(GalleryImageLoader.PARAM_IS_THUMBNAIL, true, null)
-            .build()
+            .setParameter(GalleryImageLoader.PARAM_IS_GIF, photo.isGif, null)
+        if (!photo.isGif) {
+            builder
+                .bitmapConfig(Bitmap.Config.RGB_565)
+                .memoryCacheKey(key)
+                .diskCacheKey(key)
+                .setParameter(GalleryImageLoader.PARAM_IS_THUMBNAIL, true, null)
+        }
+        builder.build()
     }
 
     Box(
@@ -757,6 +782,12 @@ private fun FilmstripThumbnail(
                     modifier = Modifier.size(12.dp)
                 )
             }
+        } else if (photo.isGif) {
+            GifBadge(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(4.dp)
+            )
         }
 
         if (isSelectionMode) {

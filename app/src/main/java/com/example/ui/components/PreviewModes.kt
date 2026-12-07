@@ -101,6 +101,7 @@ fun GridGalleryView(
                 val prefetchEnd = (lastVisible + columns * 2).coerceAtMost(photos.lastIndex)
                 for (i in (lastVisible + 1)..prefetchEnd) {
                     val p = photos[i]
+                    if (p.isGif) continue
                     val key = thumbCacheKey(p, thumbSizePx)
                     if (GalleryImageLoader.getMemoryCachedBitmap(imageLoader, key) == null) {
                         imageLoader.enqueue(buildThumbnailRequest(context, p, thumbSizePx, key))
@@ -237,6 +238,7 @@ fun MosaicGalleryView(
                 val prefetchEnd = (lastVisible + columns * 2).coerceAtMost(photos.lastIndex)
                 for (i in (lastVisible + 1)..prefetchEnd) {
                     val p = photos[i]
+                    if (p.isGif) continue
                     val key = thumbCacheKey(p, thumbSizePx)
                     if (GalleryImageLoader.getMemoryCachedBitmap(imageLoader, key) == null) {
                         imageLoader.enqueue(buildThumbnailRequest(context, p, thumbSizePx, key))
@@ -415,6 +417,12 @@ private fun PhotoThumbnailTile(
                     .align(Alignment.BottomStart)
                     .padding(6.dp)
             )
+        } else if (photo.isGif) {
+            GifBadge(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+            )
         }
 
         if (isSelectionMode) {
@@ -439,18 +447,44 @@ private fun buildThumbnailRequest(
     thumbSizePx: Int,
     cacheKey: String
 ): ImageRequest {
-    return ImageRequest.Builder(context)
+    val builder = ImageRequest.Builder(context)
         .data(photo.contentUri)
         .size(thumbSizePx, thumbSizePx)
         .precision(Precision.INEXACT)
         .scale(Scale.FILL)
-        .bitmapConfig(Bitmap.Config.RGB_565)
         .crossfade(false)
-        .memoryCacheKey(cacheKey)
-        .diskCacheKey(cacheKey)
         .setParameter(GalleryImageLoader.PARAM_IS_VIDEO, photo.isVideo, null)
-        .setParameter(GalleryImageLoader.PARAM_IS_THUMBNAIL, true, null)
-        .build()
+        .setParameter(GalleryImageLoader.PARAM_IS_GIF, photo.isGif, null)
+
+    if (!photo.isGif) {
+        builder
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .memoryCacheKey(cacheKey)
+            .diskCacheKey(cacheKey)
+            .setParameter(GalleryImageLoader.PARAM_IS_THUMBNAIL, true, null)
+    }
+
+    return builder.build()
+}
+
+@Composable
+internal fun GifBadge(
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.Black.copy(alpha = 0.68f))
+            .padding(horizontal = 7.dp, vertical = 3.dp)
+            .testTag("gif_badge"),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = stringResource(R.string.gif_badge_label),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White
+        )
+    }
 }
 
 @Composable

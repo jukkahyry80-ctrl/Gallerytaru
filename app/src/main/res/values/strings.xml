@@ -30,10 +30,11 @@
     <string name="action_refresh">Päivitä</string>
     <string name="select_items_to_share_hint">Valitse ensin jaettavat kuvat tai videot</string>
 
-    <!-- Video Playback -->
+    <!-- Video Playback & GIF -->
     <string name="video_badge_label">Video</string>
     <string name="video_play">Toista video</string>
     <string name="video_pause">Keskeytä video</string>
+    <string name="gif_badge_label">GIF</string>
 
     <!-- Permissions & Empty States -->
     <string name="permission_title">Kaikki kuvat ja videot yhdessä paikassa</string>
@@ -52,6 +53,7 @@
     <string name="detail_filename">Tiedostonimi</string>
     <string name="detail_type">Tyyppi</string>
     <string name="detail_type_photo">Kuva</string>
+    <string name="detail_type_gif">GIF-kuva</string>
     <string name="detail_type_video">Video</string>
     <string name="detail_duration">Kesto</string>
     <string name="detail_dimensions">Tarkkuus</string>

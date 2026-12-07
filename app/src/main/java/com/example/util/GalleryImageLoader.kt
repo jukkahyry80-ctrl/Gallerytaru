@@ -16,6 +16,8 @@ import android.provider.MediaStore
 import android.util.Size
 import coil.ImageLoader
 import coil.decode.DataSource
+import coil.decode.GifDecoder
+import coil.decode.ImageDecoderDecoder
 import coil.disk.DiskCache
 import coil.fetch.DrawableResult
 import coil.fetch.FetchResult
@@ -36,6 +38,7 @@ import java.util.Collections
 object GalleryImageLoader {
     const val PARAM_IS_VIDEO = "is_video"
     const val PARAM_IS_THUMBNAIL = "is_thumbnail"
+    const val PARAM_IS_GIF = "is_gif"
 
     @Volatile
     private var instance: ImageLoader? = null
@@ -62,6 +65,11 @@ object GalleryImageLoader {
                     .allowHardware(false)
                     .respectCacheHeaders(false)
                     .components {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            add(ImageDecoderDecoder.Factory())
+                        } else {
+                            add(GifDecoder.Factory())
+                        }
                         add(MediaThumbnailFetcher.Factory(appContext))
                     }
                     .build()
@@ -336,10 +344,12 @@ private class MediaThumbnailFetcher(
         ): Fetcher? {
             val paramIsVideo = options.parameters.value<Boolean>(GalleryImageLoader.PARAM_IS_VIDEO)
             val paramIsThumbnail = options.parameters.value<Boolean>(GalleryImageLoader.PARAM_IS_THUMBNAIL) == true
+            val paramIsGif = options.parameters.value<Boolean>(GalleryImageLoader.PARAM_IS_GIF)
             val isVideo = paramIsVideo ?: data.toString().contains("/video/")
+            val isGif = paramIsGif ?: (!isVideo && context.contentResolver.getType(data)?.equals("image/gif", ignoreCase = true) == true)
 
-            // Handle all explicit thumbnail requests (photos & videos) and all videos
-            return if (paramIsThumbnail || isVideo) {
+            // Let GIFs use Coil's default ContentUriFetcher + GifDecoder/ImageDecoderDecoder so they animate
+            return if (!isGif && (paramIsThumbnail || isVideo)) {
                 MediaThumbnailFetcher(
                     context = context,
                     uri = data,
