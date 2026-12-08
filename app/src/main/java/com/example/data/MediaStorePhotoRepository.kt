@@ -75,10 +75,17 @@ class MediaStorePhotoRepository(
         uris.mapIndexed { index, uri ->
             var displayName = "Tiedosto ${index + 1}"
             var sizeBytes = 0L
+            var dateTakenSeconds = 0L
+            var dateModifiedSeconds = System.currentTimeMillis() / 1000L
             runCatching {
                 contentResolver.query(
                     uri,
-                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                    arrayOf(
+                        OpenableColumns.DISPLAY_NAME,
+                        OpenableColumns.SIZE,
+                        MediaStore.MediaColumns.DATE_TAKEN,
+                        MediaStore.MediaColumns.DATE_MODIFIED
+                    ),
                     null,
                     null,
                     null
@@ -86,11 +93,25 @@ class MediaStorePhotoRepository(
                     if (cursor.moveToFirst()) {
                         val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                         val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        val takenIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
+                        val modifiedIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
                         if (nameIdx >= 0) {
                             displayName = cursor.getString(nameIdx) ?: displayName
                         }
                         if (sizeIdx >= 0) {
                             sizeBytes = cursor.getLong(sizeIdx)
+                        }
+                        if (takenIdx >= 0 && !cursor.isNull(takenIdx)) {
+                            val takenMs = cursor.getLong(takenIdx)
+                            if (takenMs > 0L) {
+                                dateTakenSeconds = takenMs / 1000L
+                            }
+                        }
+                        if (modifiedIdx >= 0 && !cursor.isNull(modifiedIdx)) {
+                            val modSec = cursor.getLong(modifiedIdx)
+                            if (modSec > 0L) {
+                                dateModifiedSeconds = modSec
+                            }
                         }
                     }
                 }
@@ -112,14 +133,15 @@ class MediaStorePhotoRepository(
                 id = uri.toString().hashCode().toLong(),
                 contentUri = uri,
                 displayName = displayName,
-                dateModifiedSeconds = System.currentTimeMillis() / 1000L,
+                dateModifiedSeconds = dateModifiedSeconds,
                 width = 0,
                 height = 0,
                 sizeBytes = sizeBytes,
                 mimeType = mimeType,
                 bucketName = "",
                 mediaType = if (isVideo) MediaType.VIDEO else MediaType.PHOTO,
-                durationMs = durationMs
+                durationMs = durationMs,
+                dateTakenSeconds = dateTakenSeconds
             )
         }
     }
@@ -127,10 +149,7 @@ class MediaStorePhotoRepository(
     private fun queryAllMedia(): List<DevicePhoto> {
         val images = queryAllImages()
         val videos = queryAllVideos()
-        return (images + videos).sortedWith(
-            compareByDescending<DevicePhoto> { it.dateModifiedSeconds }
-                .thenByDescending { it.id }
-        )
+        return GalleryDateGrouper.sortPhotosByDateDescending(images + videos)
     }
 
     private fun queryAllImages(): List<DevicePhoto> {
@@ -144,6 +163,7 @@ class MediaStorePhotoRepository(
             add(MediaStore.Images.Media._ID)
             add(MediaStore.Images.Media.DISPLAY_NAME)
             add(MediaStore.Images.Media.DATE_MODIFIED)
+            add(MediaStore.Images.Media.DATE_TAKEN)
             add(MediaStore.Images.Media.WIDTH)
             add(MediaStore.Images.Media.HEIGHT)
             add(MediaStore.Images.Media.SIZE)
@@ -168,6 +188,7 @@ class MediaStorePhotoRepository(
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
                 val nameCol = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
                 val dateCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_MODIFIED)
+                val dateTakenCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_TAKEN)
                 val widthCol = cursor.getColumnIndex(MediaStore.Images.Media.WIDTH)
                 val heightCol = cursor.getColumnIndex(MediaStore.Images.Media.HEIGHT)
                 val sizeCol = cursor.getColumnIndex(MediaStore.Images.Media.SIZE)
@@ -191,6 +212,11 @@ class MediaStorePhotoRepository(
                     val isRotated = orientation == 90 || orientation == 270
                     val width = if (isRotated) rawHeight else rawWidth
                     val height = if (isRotated) rawWidth else rawHeight
+                    val dateTakenMs = if (dateTakenCol >= 0 && !cursor.isNull(dateTakenCol)) {
+                        cursor.getLong(dateTakenCol)
+                    } else {
+                        0L
+                    }
 
                     photos.add(
                         DevicePhoto(
@@ -204,7 +230,8 @@ class MediaStorePhotoRepository(
                             mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "image/*" else "image/*",
                             bucketName = if (bucketCol >= 0) cursor.getString(bucketCol) ?: "" else "",
                             mediaType = MediaType.PHOTO,
-                            durationMs = 0L
+                            durationMs = 0L,
+                            dateTakenSeconds = if (dateTakenMs > 0L) dateTakenMs / 1000L else 0L
                         )
                     )
                 }
@@ -225,6 +252,7 @@ class MediaStorePhotoRepository(
             add(MediaStore.Video.Media._ID)
             add(MediaStore.Video.Media.DISPLAY_NAME)
             add(MediaStore.Video.Media.DATE_MODIFIED)
+            add(MediaStore.Video.Media.DATE_TAKEN)
             add(MediaStore.Video.Media.WIDTH)
             add(MediaStore.Video.Media.HEIGHT)
             add(MediaStore.Video.Media.SIZE)
@@ -250,6 +278,7 @@ class MediaStorePhotoRepository(
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
                 val nameCol = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
                 val dateCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
+                val dateTakenCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_TAKEN)
                 val widthCol = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH)
                 val heightCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
                 val sizeCol = cursor.getColumnIndex(MediaStore.Video.Media.SIZE)
@@ -278,6 +307,11 @@ class MediaStorePhotoRepository(
                     val isRotated = orientation == 90 || orientation == 270
                     val width = if (isRotated) rawHeight else rawWidth
                     val height = if (isRotated) rawWidth else rawHeight
+                    val dateTakenMs = if (dateTakenCol >= 0 && !cursor.isNull(dateTakenCol)) {
+                        cursor.getLong(dateTakenCol)
+                    } else {
+                        0L
+                    }
 
                     videos.add(
                         DevicePhoto(
@@ -291,7 +325,8 @@ class MediaStorePhotoRepository(
                             mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "video/*" else "video/*",
                             bucketName = if (bucketCol >= 0) cursor.getString(bucketCol) ?: "" else "",
                             mediaType = MediaType.VIDEO,
-                            durationMs = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
+                            durationMs = if (durationCol >= 0) cursor.getLong(durationCol) else 0L,
+                            dateTakenSeconds = if (dateTakenMs > 0L) dateTakenMs / 1000L else 0L
                         )
                     )
                 }

@@ -18,12 +18,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed as staggeredItemsIndexed
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,13 +60,83 @@ import coil.size.Precision
 import coil.size.Scale
 import com.example.R
 import com.example.data.DevicePhoto
+import com.example.data.GalleryDateSection
+import com.example.data.IndexedPhoto
 import com.example.util.GalleryImageLoader
 import com.example.util.ShareHelper
 import kotlin.math.roundToInt
 
+private sealed interface SectionedGalleryItem {
+    val key: String
+    val contentType: String
+
+    data class DateHeader(
+        val section: GalleryDateSection,
+        val isFirstSection: Boolean
+    ) : SectionedGalleryItem {
+        override val key: String = "header_${section.dateKey}_${isFirstSection}"
+        override val contentType: String = "date_header"
+    }
+
+    data class PhotoItem(
+        val indexedPhoto: IndexedPhoto
+    ) : SectionedGalleryItem {
+        override val key: String = indexedPhoto.photo.uniqueKey
+        override val contentType: String = indexedPhoto.photo.mediaType.name
+    }
+}
+
+internal class SectionedScrollLookup(
+    val itemTops: FloatArray,
+    val itemPhotoIndices: IntArray,
+    val totalHeightPx: Float
+) {
+    fun findItemIndexAtY(targetY: Float): Int {
+        if (itemTops.isEmpty()) return 0
+        var low = 0
+        var high = itemTops.lastIndex
+        var best = 0
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            if (itemTops[mid] <= targetY) {
+                best = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        // Step back to first item sharing the exact same row top
+        val matchedTop = itemTops[best]
+        while (best > 0 && itemTops[best - 1] == matchedTop) {
+            best--
+        }
+        return best
+    }
+
+    fun photoIndexForFraction(fraction: Float, viewportHeightPx: Float): Int {
+        if (itemPhotoIndices.isEmpty()) return 0
+        val maxScroll = (totalHeightPx - viewportHeightPx).coerceAtLeast(1f)
+        val itemIdx = findItemIndexAtY(fraction.coerceIn(0f, 1f) * maxScroll)
+        return itemPhotoIndices[itemIdx.coerceIn(0, itemPhotoIndices.lastIndex)]
+    }
+}
+
+private fun flattenSections(sections: List<GalleryDateSection>): List<SectionedGalleryItem> {
+    if (sections.isEmpty()) return emptyList()
+    return buildList {
+        sections.forEachIndexed { sectionIndex, section ->
+            add(SectionedGalleryItem.DateHeader(section = section, isFirstSection = sectionIndex == 0))
+            section.items.forEach { indexedPhoto ->
+                add(SectionedGalleryItem.PhotoItem(indexedPhoto))
+            }
+        }
+    }
+}
+
 @Composable
 fun GridGalleryView(
     photos: List<DevicePhoto>,
+    sections: List<GalleryDateSection>,
     isSelectionMode: Boolean,
     selectedPhotoKeys: Set<String>,
     bottomPadding: Dp,
@@ -78,6 +150,8 @@ fun GridGalleryView(
     val imageLoader = remember(context) { GalleryImageLoader.get(context) }
     var isFastScrubbing by remember { mutableStateOf(false) }
 
+    val gridItems = remember(sections) { flattenSections(sections) }
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val columns = when {
             maxWidth >= 840.dp -> 5
@@ -89,18 +163,58 @@ fun GridGalleryView(
         }
         val endPad = if (photos.size > 4) 38.dp else 12.dp
         val spacingPx = with(density) { 4.dp.toPx() }
+        val firstHeaderHeightPx = with(density) { 44.dp.toPx() }
+        val nextHeaderHeightPx = with(density) { 56.dp.toPx() }
         val estTileSizePx = with(density) {
             ((maxWidth - 12.dp - endPad - 4.dp * (columns - 1)) / columns).toPx()
         }.coerceAtLeast(1f)
-        val estRowHeightPx = estTileSizePx + spacingPx
-        val totalRows = ((photos.size + columns - 1) / columns).coerceAtLeast(1)
 
-        LaunchedEffect(gridState.isScrollInProgress, isFastScrubbing, photos, thumbSizePx) {
-            if (!gridState.isScrollInProgress && !isFastScrubbing && photos.isNotEmpty()) {
+        val scrollLookup = remember(gridItems, columns, estTileSizePx, spacingPx) {
+            val tops = FloatArray(gridItems.size)
+            val photoIndices = IntArray(gridItems.size)
+            var currentY = 0f
+            var colInRow = 0
+            var rowTopY = 0f
+            gridItems.forEachIndexed { idx, item ->
+                when (item) {
+                    is SectionedGalleryItem.DateHeader -> {
+                        if (colInRow > 0) {
+                            currentY = rowTopY + estTileSizePx + spacingPx
+                            colInRow = 0
+                        }
+                        tops[idx] = currentY
+                        photoIndices[idx] = item.section.items.firstOrNull()?.flatIndex ?: 0
+                        val h = if (item.isFirstSection) firstHeaderHeightPx else nextHeaderHeightPx
+                        currentY += h + spacingPx
+                    }
+                    is SectionedGalleryItem.PhotoItem -> {
+                        if (colInRow == 0) {
+                            rowTopY = currentY
+                        }
+                        tops[idx] = rowTopY
+                        photoIndices[idx] = item.indexedPhoto.flatIndex
+                        colInRow++
+                        if (colInRow >= columns) {
+                            currentY = rowTopY + estTileSizePx + spacingPx
+                            colInRow = 0
+                        }
+                    }
+                }
+            }
+            if (colInRow > 0) {
+                currentY = rowTopY + estTileSizePx + spacingPx
+            }
+            val totalHeight = (currentY - spacingPx).coerceAtLeast(1f)
+            SectionedScrollLookup(tops, photoIndices, totalHeight)
+        }
+
+        LaunchedEffect(gridState.isScrollInProgress, isFastScrubbing, gridItems, thumbSizePx) {
+            if (!gridState.isScrollInProgress && !isFastScrubbing && gridItems.isNotEmpty()) {
                 val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                val prefetchEnd = (lastVisible + columns * 2).coerceAtMost(photos.lastIndex)
+                val prefetchEnd = (lastVisible + columns * 2).coerceAtMost(gridItems.lastIndex)
                 for (i in (lastVisible + 1)..prefetchEnd) {
-                    val p = photos[i]
+                    val item = gridItems[i] as? SectionedGalleryItem.PhotoItem ?: continue
+                    val p = item.indexedPhoto.photo
                     if (p.isGif) continue
                     val key = thumbCacheKey(p, thumbSizePx)
                     if (GalleryImageLoader.getMemoryCachedBitmap(imageLoader, key) == null) {
@@ -125,25 +239,44 @@ fun GridGalleryView(
                 .fillMaxSize()
                 .testTag("gallery_grid_view")
         ) {
-            gridItemsIndexed(
-                items = photos,
-                key = { _, photo -> photo.uniqueKey },
-                contentType = { _, photo -> photo.mediaType }
-            ) { index, photo ->
-                val isSelected = photo.uniqueKey in selectedPhotoKeys
-                PhotoThumbnailTile(
-                    index = index,
-                    photo = photo,
-                    imageLoader = imageLoader,
-                    thumbSizePx = thumbSizePx,
-                    aspectRatio = 1f,
-                    isSelectionMode = isSelectionMode,
-                    isSelected = isSelected,
-                    isFastScrubbing = isFastScrubbing,
-                    onPhotoClick = onPhotoClick,
-                    onPhotoLongClick = onPhotoLongClick,
-                    modifier = Modifier.testTag("grid_photo_$index")
-                )
+            gridItems(
+                items = gridItems,
+                key = { item -> item.key },
+                span = { item ->
+                    when (item) {
+                        is SectionedGalleryItem.DateHeader -> GridItemSpan(maxLineSpan)
+                        is SectionedGalleryItem.PhotoItem -> GridItemSpan(1)
+                    }
+                },
+                contentType = { item -> item.contentType }
+            ) { item ->
+                when (item) {
+                    is SectionedGalleryItem.DateHeader -> {
+                        DateSectionHeader(
+                            section = item.section,
+                            isFirstSection = item.isFirstSection
+                        )
+                    }
+
+                    is SectionedGalleryItem.PhotoItem -> {
+                        val indexed = item.indexedPhoto
+                        val photo = indexed.photo
+                        val isSelected = photo.uniqueKey in selectedPhotoKeys
+                        PhotoThumbnailTile(
+                            index = indexed.flatIndex,
+                            photo = photo,
+                            imageLoader = imageLoader,
+                            thumbSizePx = thumbSizePx,
+                            aspectRatio = 1f,
+                            isSelectionMode = isSelectionMode,
+                            isSelected = isSelected,
+                            isFastScrubbing = isFastScrubbing,
+                            onPhotoClick = onPhotoClick,
+                            onPhotoLongClick = onPhotoLongClick,
+                            modifier = Modifier.testTag("grid_photo_${indexed.flatIndex}")
+                        )
+                    }
+                }
             }
         }
 
@@ -152,42 +285,43 @@ fun GridGalleryView(
             scrollFraction = {
                 val layoutInfo = gridState.layoutInfo
                 val first = layoutInfo.visibleItemsInfo.firstOrNull()
-                if (first == null) {
+                if (first == null || scrollLookup.itemTops.isEmpty()) {
                     0f
                 } else {
-                    val rowHeight = (first.size.height + spacingPx).coerceAtLeast(1f)
-                    val viewportRows = (layoutInfo.viewportSize.height.toFloat() / rowHeight).coerceAtLeast(1f)
-                    val maxRow = (totalRows - viewportRows).coerceAtLeast(1f)
-                    val firstRow = first.index / columns
-                    val rowProgress = ((-first.offset.y).coerceAtLeast(0).toFloat() / rowHeight).coerceIn(0f, 1f)
-                    ((firstRow + rowProgress) / maxRow).coerceIn(0f, 1f)
+                    val viewportHeight = layoutInfo.viewportSize.height.toFloat().coerceAtLeast(1f)
+                    val maxScroll = (scrollLookup.totalHeightPx - viewportHeight).coerceAtLeast(1f)
+                    val safeIdx = first.index.coerceIn(0, scrollLookup.itemTops.lastIndex)
+                    val currentY = scrollLookup.itemTops[safeIdx] + (-first.offset.y).coerceAtLeast(0)
+                    (currentY / maxScroll).coerceIn(0f, 1f)
                 }
             },
             canScrollForward = { gridState.canScrollForward },
             canScrollBackward = { gridState.canScrollBackward },
             onScrollToFraction = { fraction ->
-                if (photos.isNotEmpty()) {
+                if (gridItems.isNotEmpty()) {
                     when {
                         fraction <= 0.001f -> gridState.scrollToItem(0, 0)
-                        fraction >= 0.999f -> gridState.scrollToItem(photos.lastIndex, 100_000)
+                        fraction >= 0.999f -> gridState.scrollToItem(gridItems.lastIndex, 100_000)
                         else -> {
                             val layoutInfo = gridState.layoutInfo
-                            val rowHeight = layoutInfo.visibleItemsInfo.firstOrNull()?.let {
-                                (it.size.height + spacingPx).coerceAtLeast(1f)
-                            } ?: estRowHeightPx
-                            val viewportRows = (layoutInfo.viewportSize.height.toFloat() / rowHeight).coerceAtLeast(1f)
-                            val maxRow = (totalRows - viewportRows).coerceAtLeast(1f)
-                            val exactRow = fraction * maxRow
-                            val targetRow = exactRow.toInt().coerceIn(0, (totalRows - 1).coerceAtLeast(0))
-                            val rowOffsetPx = ((exactRow - targetRow) * rowHeight).roundToInt().coerceAtLeast(0)
-                            val targetIndex = (targetRow * columns).coerceIn(0, photos.lastIndex)
-                            gridState.scrollToItem(targetIndex, rowOffsetPx)
+                            val viewportHeight = layoutInfo.viewportSize.height.toFloat().coerceAtLeast(1f)
+                            val maxScroll = (scrollLookup.totalHeightPx - viewportHeight).coerceAtLeast(1f)
+                            val targetY = fraction * maxScroll
+                            val targetIdx = scrollLookup.findItemIndexAtY(targetY)
+                            val offsetPx = (targetY - scrollLookup.itemTops[targetIdx])
+                                .roundToInt()
+                                .coerceAtLeast(0)
+                            gridState.scrollToItem(targetIdx, offsetPx)
                         }
                     }
                 }
             },
             onScrubbingChange = { isFastScrubbing = it },
-            bottomPadding = bottomPadding
+            bottomPadding = bottomPadding,
+            photoIndexForFraction = { fraction ->
+                val viewportHeight = gridState.layoutInfo.viewportSize.height.toFloat().coerceAtLeast(1f)
+                scrollLookup.photoIndexForFraction(fraction, viewportHeight)
+            }
         )
     }
 }
@@ -195,6 +329,7 @@ fun GridGalleryView(
 @Composable
 fun MosaicGalleryView(
     photos: List<DevicePhoto>,
+    sections: List<GalleryDateSection>,
     isSelectionMode: Boolean,
     selectedPhotoKeys: Set<String>,
     bottomPadding: Dp,
@@ -208,6 +343,8 @@ fun MosaicGalleryView(
     val imageLoader = remember(context) { GalleryImageLoader.get(context) }
     var isFastScrubbing by remember { mutableStateOf(false) }
 
+    val mosaicItems = remember(sections) { flattenSections(sections) }
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val columns = when {
             maxWidth >= 840.dp -> 4
@@ -219,25 +356,53 @@ fun MosaicGalleryView(
         }
         val endPad = if (photos.size > 4) 40.dp else 14.dp
         val spacingPx = with(density) { 8.dp.toPx() }
+        val firstHeaderHeightPx = with(density) { 44.dp.toPx() }
+        val nextHeaderHeightPx = with(density) { 56.dp.toPx() }
         val colWidthPx = with(density) {
             ((maxWidth - 14.dp - endPad - 8.dp * (columns - 1)) / columns).toPx()
         }.coerceAtLeast(1f)
 
-        val avgRowHeightPx = remember(photos, colWidthPx, spacingPx) {
-            if (photos.isEmpty()) {
-                colWidthPx + spacingPx
-            } else {
-                val avgAspectInverse = photos.sumOf { 1.0 / it.aspectRatio.toDouble() }.toFloat() / photos.size
-                (colWidthPx * avgAspectInverse + spacingPx).coerceAtLeast(1f)
+        val scrollLookup = remember(mosaicItems, columns, colWidthPx, spacingPx) {
+            val tops = FloatArray(mosaicItems.size)
+            val photoIndices = IntArray(mosaicItems.size)
+            val laneHeights = FloatArray(columns)
+            mosaicItems.forEachIndexed { idx, item ->
+                when (item) {
+                    is SectionedGalleryItem.DateHeader -> {
+                        val maxLane = laneHeights.maxOrNull() ?: 0f
+                        tops[idx] = maxLane
+                        photoIndices[idx] = item.section.items.firstOrNull()?.flatIndex ?: 0
+                        val h = if (item.isFirstSection) firstHeaderHeightPx else nextHeaderHeightPx
+                        val nextBase = maxLane + h + spacingPx
+                        for (c in 0 until columns) {
+                            laneHeights[c] = nextBase
+                        }
+                    }
+                    is SectionedGalleryItem.PhotoItem -> {
+                        var minLane = 0
+                        for (c in 1 until columns) {
+                            if (laneHeights[c] < laneHeights[minLane]) {
+                                minLane = c
+                            }
+                        }
+                        tops[idx] = laneHeights[minLane]
+                        photoIndices[idx] = item.indexedPhoto.flatIndex
+                        val tileH = (colWidthPx / item.indexedPhoto.photo.aspectRatio)
+                        laneHeights[minLane] += tileH + spacingPx
+                    }
+                }
             }
+            val totalHeight = ((laneHeights.maxOrNull() ?: 0f) - spacingPx).coerceAtLeast(1f)
+            SectionedScrollLookup(tops, photoIndices, totalHeight)
         }
 
-        LaunchedEffect(staggeredState.isScrollInProgress, isFastScrubbing, photos, thumbSizePx) {
-            if (!staggeredState.isScrollInProgress && !isFastScrubbing && photos.isNotEmpty()) {
+        LaunchedEffect(staggeredState.isScrollInProgress, isFastScrubbing, mosaicItems, thumbSizePx) {
+            if (!staggeredState.isScrollInProgress && !isFastScrubbing && mosaicItems.isNotEmpty()) {
                 val lastVisible = staggeredState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: 0
-                val prefetchEnd = (lastVisible + columns * 2).coerceAtMost(photos.lastIndex)
+                val prefetchEnd = (lastVisible + columns * 2).coerceAtMost(mosaicItems.lastIndex)
                 for (i in (lastVisible + 1)..prefetchEnd) {
-                    val p = photos[i]
+                    val item = mosaicItems[i] as? SectionedGalleryItem.PhotoItem ?: continue
+                    val p = item.indexedPhoto.photo
                     if (p.isGif) continue
                     val key = thumbCacheKey(p, thumbSizePx)
                     if (GalleryImageLoader.getMemoryCachedBitmap(imageLoader, key) == null) {
@@ -262,26 +427,45 @@ fun MosaicGalleryView(
                 .fillMaxSize()
                 .testTag("gallery_mosaic_view")
         ) {
-            staggeredItemsIndexed(
-                items = photos,
-                key = { _, photo -> photo.uniqueKey },
-                contentType = { _, photo -> photo.mediaType }
-            ) { index, photo ->
-                val isSelected = photo.uniqueKey in selectedPhotoKeys
-                PhotoThumbnailTile(
-                    index = index,
-                    photo = photo,
-                    imageLoader = imageLoader,
-                    thumbSizePx = thumbSizePx,
-                    aspectRatio = photo.aspectRatio,
-                    isSelectionMode = isSelectionMode,
-                    isSelected = isSelected,
-                    isFastScrubbing = isFastScrubbing,
-                    cornerRadius = 14.dp,
-                    onPhotoClick = onPhotoClick,
-                    onPhotoLongClick = onPhotoLongClick,
-                    modifier = Modifier.testTag("mosaic_photo_$index")
-                )
+            staggeredItems(
+                items = mosaicItems,
+                key = { item -> item.key },
+                span = { item ->
+                    when (item) {
+                        is SectionedGalleryItem.DateHeader -> StaggeredGridItemSpan.FullLine
+                        is SectionedGalleryItem.PhotoItem -> StaggeredGridItemSpan.SingleLane
+                    }
+                },
+                contentType = { item -> item.contentType }
+            ) { item ->
+                when (item) {
+                    is SectionedGalleryItem.DateHeader -> {
+                        DateSectionHeader(
+                            section = item.section,
+                            isFirstSection = item.isFirstSection
+                        )
+                    }
+
+                    is SectionedGalleryItem.PhotoItem -> {
+                        val indexed = item.indexedPhoto
+                        val photo = indexed.photo
+                        val isSelected = photo.uniqueKey in selectedPhotoKeys
+                        PhotoThumbnailTile(
+                            index = indexed.flatIndex,
+                            photo = photo,
+                            imageLoader = imageLoader,
+                            thumbSizePx = thumbSizePx,
+                            aspectRatio = photo.aspectRatio,
+                            isSelectionMode = isSelectionMode,
+                            isSelected = isSelected,
+                            isFastScrubbing = isFastScrubbing,
+                            cornerRadius = 14.dp,
+                            onPhotoClick = onPhotoClick,
+                            onPhotoLongClick = onPhotoLongClick,
+                            modifier = Modifier.testTag("mosaic_photo_${indexed.flatIndex}")
+                        )
+                    }
+                }
             }
         }
 
@@ -290,40 +474,43 @@ fun MosaicGalleryView(
             scrollFraction = {
                 val layoutInfo = staggeredState.layoutInfo
                 val first = layoutInfo.visibleItemsInfo.minByOrNull { it.index }
-                if (first == null) {
+                if (first == null || scrollLookup.itemTops.isEmpty()) {
                     0f
                 } else {
-                    val firstHeight = (first.size.height + spacingPx).coerceAtLeast(1f)
-                    val subProgress = ((-first.offset.y).coerceAtLeast(0).toFloat() / firstHeight).coerceIn(0f, 1f)
-                    val exactIndex = first.index + subProgress * columns
-                    val viewportRows = (layoutInfo.viewportSize.height.toFloat() / avgRowHeightPx).coerceAtLeast(1f)
-                    val maxFirstIndex = (photos.size - viewportRows * columns).coerceAtLeast(1f)
-                    (exactIndex / maxFirstIndex).coerceIn(0f, 1f)
+                    val viewportHeight = layoutInfo.viewportSize.height.toFloat().coerceAtLeast(1f)
+                    val maxScroll = (scrollLookup.totalHeightPx - viewportHeight).coerceAtLeast(1f)
+                    val safeIdx = first.index.coerceIn(0, scrollLookup.itemTops.lastIndex)
+                    val currentY = scrollLookup.itemTops[safeIdx] + (-first.offset.y).coerceAtLeast(0)
+                    (currentY / maxScroll).coerceIn(0f, 1f)
                 }
             },
             canScrollForward = { staggeredState.canScrollForward },
             canScrollBackward = { staggeredState.canScrollBackward },
             onScrollToFraction = { fraction ->
-                if (photos.isNotEmpty()) {
+                if (mosaicItems.isNotEmpty()) {
                     when {
                         fraction <= 0.001f -> staggeredState.scrollToItem(0, 0)
-                        fraction >= 0.999f -> staggeredState.scrollToItem(photos.lastIndex, 100_000)
+                        fraction >= 0.999f -> staggeredState.scrollToItem(mosaicItems.lastIndex, 100_000)
                         else -> {
                             val layoutInfo = staggeredState.layoutInfo
-                            val viewportRows = (layoutInfo.viewportSize.height.toFloat() / avgRowHeightPx).coerceAtLeast(1f)
-                            val maxFirstIndex = (photos.size - viewportRows * columns).coerceAtLeast(1f)
-                            val exactIndex = fraction * maxFirstIndex
-                            val targetIndex = exactIndex.toInt().coerceIn(0, photos.lastIndex)
-                            val subFraction = ((exactIndex - targetIndex) / columns.toFloat()).coerceIn(0f, 1f)
-                            val estItemHeight = (colWidthPx / photos[targetIndex].aspectRatio) + spacingPx
-                            val offsetPx = (subFraction * estItemHeight).roundToInt().coerceAtLeast(0)
-                            staggeredState.scrollToItem(targetIndex, offsetPx)
+                            val viewportHeight = layoutInfo.viewportSize.height.toFloat().coerceAtLeast(1f)
+                            val maxScroll = (scrollLookup.totalHeightPx - viewportHeight).coerceAtLeast(1f)
+                            val targetY = fraction * maxScroll
+                            val targetIdx = scrollLookup.findItemIndexAtY(targetY)
+                            val offsetPx = (targetY - scrollLookup.itemTops[targetIdx])
+                                .roundToInt()
+                                .coerceAtLeast(0)
+                            staggeredState.scrollToItem(targetIdx, offsetPx)
                         }
                     }
                 }
             },
             onScrubbingChange = { isFastScrubbing = it },
-            bottomPadding = bottomPadding
+            bottomPadding = bottomPadding,
+            photoIndexForFraction = { fraction ->
+                val viewportHeight = staggeredState.layoutInfo.viewportSize.height.toFloat().coerceAtLeast(1f)
+                scrollLookup.photoIndexForFraction(fraction, viewportHeight)
+            }
         )
     }
 }

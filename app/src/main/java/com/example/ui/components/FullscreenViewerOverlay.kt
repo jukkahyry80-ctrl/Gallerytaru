@@ -189,7 +189,7 @@ fun FullscreenViewerOverlay(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val dateLabel = ShareHelper.formatPhotoDateTime(currentPhoto.dateModifiedSeconds)
+                    val dateLabel = ShareHelper.formatPhotoDateTime(currentPhoto.displayDateSeconds)
                     if (dateLabel.isNotBlank()) {
                         Text(
                             text = dateLabel,
@@ -353,7 +353,7 @@ fun FullscreenViewerOverlay(
                         value = formattedSize
                     )
                 }
-                val formattedDate = ShareHelper.formatPhotoDateTime(currentPhoto.dateModifiedSeconds)
+                val formattedDate = ShareHelper.formatPhotoDateTime(currentPhoto.displayDateSeconds)
                 if (formattedDate.isNotBlank()) {
                     DetailRow(
                         label = stringResource(R.string.detail_date),

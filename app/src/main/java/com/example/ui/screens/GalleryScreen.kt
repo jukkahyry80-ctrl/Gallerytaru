@@ -70,6 +70,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.data.DevicePhoto
+import com.example.data.GalleryDateGrouper
 import com.example.data.PreviewMode
 import com.example.ui.GalleryPermissionState
 import com.example.ui.GalleryPermissions
@@ -297,6 +298,7 @@ fun GalleryScreen(
     }
 
     val mediaList = uiState.displayedPhotos
+    val dateSections = remember(mediaList) { GalleryDateGrouper.groupByDate(mediaList) }
     val photoCount = remember(mediaList) { mediaList.count { !it.isVideo } }
     val videoCount = remember(mediaList) { mediaList.count { it.isVideo } }
 
@@ -435,6 +437,7 @@ fun GalleryScreen(
                                 PreviewMode.GRID -> {
                                     GridGalleryView(
                                         photos = mediaList,
+                                        sections = dateSections,
                                         isSelectionMode = uiState.isSelectionMode,
                                         selectedPhotoKeys = uiState.selectedPhotoKeys,
                                         bottomPadding = bottomContentPad,
@@ -446,6 +449,7 @@ fun GalleryScreen(
                                 PreviewMode.MOSAIC -> {
                                     MosaicGalleryView(
                                         photos = mediaList,
+                                        sections = dateSections,
                                         isSelectionMode = uiState.isSelectionMode,
                                         selectedPhotoKeys = uiState.selectedPhotoKeys,
                                         bottomPadding = bottomContentPad,
@@ -457,6 +461,7 @@ fun GalleryScreen(
                                 PreviewMode.CARDS -> {
                                     CardsGalleryView(
                                         photos = mediaList,
+                                        sections = dateSections,
                                         isSelectionMode = uiState.isSelectionMode,
                                         selectedPhotoKeys = uiState.selectedPhotoKeys,
                                         bottomPadding = bottomContentPad,
@@ -474,6 +479,7 @@ fun GalleryScreen(
                                 PreviewMode.FILMSTRIP -> {
                                     FilmstripGalleryView(
                                         photos = mediaList,
+                                        sections = dateSections,
                                         activeIndex = uiState.activeFilmstripIndex,
                                         isSelectionMode = uiState.isSelectionMode,
                                         selectedPhotoKeys = uiState.selectedPhotoKeys,

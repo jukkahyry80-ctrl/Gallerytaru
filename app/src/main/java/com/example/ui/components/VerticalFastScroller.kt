@@ -66,7 +66,8 @@ fun VerticalFastScroller(
     onScrollToFraction: suspend (Float) -> Unit,
     onScrubbingChange: (Boolean) -> Unit,
     bottomPadding: Dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    photoIndexForFraction: ((Float) -> Int)? = null
 ) {
     val isScrollable by remember(photos.size) {
         derivedStateOf {
@@ -133,16 +134,17 @@ fun VerticalFastScroller(
     }
 
     // Only compute date/position strings while dragging so normal scroll does zero formatting work
-    val currentBubbleLabels by remember(photos) {
+    val currentBubbleLabels by remember(photos, photoIndexForFraction) {
         derivedStateOf {
             if (!isDragging || photos.isEmpty()) {
                 "" to ""
             } else {
                 val total = photos.size
-                val index = (dragFractionState.floatValue * (total - 1))
-                    .roundToInt()
+                val fraction = dragFractionState.floatValue
+                val index = (photoIndexForFraction?.invoke(fraction)
+                    ?: (fraction * (total - 1)).roundToInt())
                     .coerceIn(0, total - 1)
-                val dateLabel = ShareHelper.formatPhotoDate(photos[index].dateModifiedSeconds)
+                val dateLabel = ShareHelper.formatPhotoDate(photos[index].displayDateSeconds)
                 val posLabel = "${index + 1} / $total"
                 dateLabel to posLabel
             }

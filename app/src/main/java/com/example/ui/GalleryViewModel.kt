@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.GalleryDateGrouper
 import com.example.data.GalleryPreferencesRepository
 import com.example.data.MediaStorePhotoRepository
 import com.example.data.PhotoRepository
@@ -83,7 +84,9 @@ class GalleryViewModel(
     private fun startObservingDevicePhotos() {
         if (observationJob?.isActive == true) {
             viewModelScope.launch {
-                val refreshed = photoRepository.loadDevicePhotos()
+                val refreshed = GalleryDateGrouper.sortPhotosByDateDescending(
+                    photoRepository.loadDevicePhotos()
+                )
                 _uiState.update { state ->
                     if (state.devicePhotos == refreshed && !state.isLoading) {
                         return@update state
@@ -106,7 +109,8 @@ class GalleryViewModel(
 
         _uiState.update { it.copy(isLoading = true) }
         observationJob = viewModelScope.launch {
-            photoRepository.observeDevicePhotos().collect { mediaList ->
+            photoRepository.observeDevicePhotos().collect { rawList ->
+                val mediaList = GalleryDateGrouper.sortPhotosByDateDescending(rawList)
                 _uiState.update { state ->
                     if (state.devicePhotos == mediaList && !state.isLoading) {
                         return@update state
@@ -246,7 +250,9 @@ class GalleryViewModel(
             val resolved = photoRepository.resolvePickedUris(uris)
             _uiState.update { state ->
                 val existingUris = state.pickedPhotos.mapTo(HashSet()) { it.contentUri }
-                val combined = state.pickedPhotos + resolved.filter { it.contentUri !in existingUris }
+                val combined = GalleryDateGrouper.sortPhotosByDateDescending(
+                    state.pickedPhotos + resolved.filter { it.contentUri !in existingUris }
+                )
                 state.copy(pickedPhotos = combined)
             }
         }

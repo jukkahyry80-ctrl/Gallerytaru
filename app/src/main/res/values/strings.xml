@@ -74,4 +74,11 @@
     <string name="delete_success_multiple">%1$d tiedostoa poistettu laitteelta</string>
     <string name="delete_error_message">Tiedoston poistaminen epäonnistui.</string>
     <string name="delete_requires_permission">Poistaminen laitteelta vaatii median käyttöoikeuden.</string>
+
+    <!-- Date Section Headers -->
+    <string name="date_header_today">Tänään</string>
+    <string name="date_header_yesterday">Eilen</string>
+    <string name="date_header_unknown">Tuntematon päivämäärä</string>
+    <string name="date_section_count_single">1 kohde</string>
+    <string name="date_section_count_plural">%1$d kohdetta</string>
 </resources>

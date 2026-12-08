@@ -20,8 +20,12 @@ data class DevicePhoto(
     val mimeType: String,
     val bucketName: String,
     val mediaType: MediaType = MediaType.PHOTO,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    val dateTakenSeconds: Long = 0L
 ) {
+    val displayDateSeconds: Long
+        get() = if (dateTakenSeconds > 0L) dateTakenSeconds else dateModifiedSeconds
+
     val isVideo: Boolean
         get() = mediaType == MediaType.VIDEO
 

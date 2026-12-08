@@ -27,7 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed as listItemsIndexed
+import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -74,13 +74,55 @@ import coil.size.Precision
 import coil.size.Scale
 import com.example.R
 import com.example.data.DevicePhoto
+import com.example.data.GalleryDateSection
+import com.example.data.IndexedPhoto
 import com.example.util.GalleryImageLoader
 import com.example.util.ShareHelper
 import kotlin.math.roundToInt
 
+private sealed interface CardsListItem {
+    val key: String
+    val contentType: String
+
+    data class DateHeader(
+        val section: GalleryDateSection,
+        val isFirstSection: Boolean
+    ) : CardsListItem {
+        override val key: String = "cards_header_${section.dateKey}_${isFirstSection}"
+        override val contentType: String = "date_header"
+    }
+
+    data class PhotoItem(
+        val indexedPhoto: IndexedPhoto
+    ) : CardsListItem {
+        override val key: String = indexedPhoto.photo.uniqueKey
+        override val contentType: String = indexedPhoto.photo.mediaType.name
+    }
+}
+
+private sealed interface FilmstripListItem {
+    val key: String
+    val contentType: String
+
+    data class DateSeparator(
+        val section: GalleryDateSection
+    ) : FilmstripListItem {
+        override val key: String = "strip_header_${section.dateKey}"
+        override val contentType: String = "date_separator"
+    }
+
+    data class PhotoItem(
+        val indexedPhoto: IndexedPhoto
+    ) : FilmstripListItem {
+        override val key: String = indexedPhoto.photo.uniqueKey
+        override val contentType: String = indexedPhoto.photo.mediaType.name
+    }
+}
+
 @Composable
 fun CardsGalleryView(
     photos: List<DevicePhoto>,
+    sections: List<GalleryDateSection>,
     isSelectionMode: Boolean,
     selectedPhotoKeys: Set<String>,
     bottomPadding: Dp,
@@ -97,29 +139,57 @@ fun CardsGalleryView(
     val endPad = if (photos.size > 2) 42.dp else 16.dp
     var isFastScrubbing by remember { mutableStateOf(false) }
 
+    val cardItems = remember(sections) {
+        buildList {
+            sections.forEachIndexed { sectionIndex, section ->
+                add(CardsListItem.DateHeader(section = section, isFirstSection = sectionIndex == 0))
+                section.items.forEach { indexedPhoto ->
+                    add(CardsListItem.PhotoItem(indexedPhoto))
+                }
+            }
+        }
+    }
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val cardWidthPx = with(density) {
             (maxWidth - 16.dp - endPad).coerceAtMost(620.dp).toPx()
         }.coerceAtLeast(1f)
         val spacingPx = with(density) { 16.dp.toPx() }
         val footerPx = with(density) { 74.dp.toPx() }
-        val avgCardHeightPx = remember(photos, cardWidthPx, spacingPx, footerPx) {
-            if (photos.isEmpty()) {
-                cardWidthPx + footerPx + spacingPx
-            } else {
-                val avgAspectInv = photos.sumOf {
-                    1.0 / it.aspectRatio.coerceIn(0.75f, 1.8f).toDouble()
-                }.toFloat() / photos.size
-                (cardWidthPx * avgAspectInv + footerPx + spacingPx).coerceAtLeast(1f)
+        val firstHeaderHeightPx = with(density) { 44.dp.toPx() }
+        val nextHeaderHeightPx = with(density) { 56.dp.toPx() }
+
+        val scrollLookup = remember(cardItems, cardWidthPx, spacingPx, footerPx) {
+            val tops = FloatArray(cardItems.size)
+            val photoIndices = IntArray(cardItems.size)
+            var currentY = 0f
+            cardItems.forEachIndexed { idx, item ->
+                tops[idx] = currentY
+                when (item) {
+                    is CardsListItem.DateHeader -> {
+                        photoIndices[idx] = item.section.items.firstOrNull()?.flatIndex ?: 0
+                        val h = if (item.isFirstSection) firstHeaderHeightPx else nextHeaderHeightPx
+                        currentY += h + spacingPx
+                    }
+                    is CardsListItem.PhotoItem -> {
+                        photoIndices[idx] = item.indexedPhoto.flatIndex
+                        val p = item.indexedPhoto.photo
+                        val cardH = (cardWidthPx / p.aspectRatio.coerceIn(0.75f, 1.8f)) + footerPx
+                        currentY += cardH + spacingPx
+                    }
+                }
             }
+            val totalHeight = (currentY - spacingPx).coerceAtLeast(1f)
+            SectionedScrollLookup(tops, photoIndices, totalHeight)
         }
 
-        LaunchedEffect(listState.isScrollInProgress, isFastScrubbing, photos) {
-            if (!listState.isScrollInProgress && !isFastScrubbing && photos.isNotEmpty()) {
+        LaunchedEffect(listState.isScrollInProgress, isFastScrubbing, cardItems) {
+            if (!listState.isScrollInProgress && !isFastScrubbing && cardItems.isNotEmpty()) {
                 val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                val prefetchEnd = (lastVisible + 3).coerceAtMost(photos.lastIndex)
+                val prefetchEnd = (lastVisible + 3).coerceAtMost(cardItems.lastIndex)
                 for (i in (lastVisible + 1)..prefetchEnd) {
-                    val p = photos[i]
+                    val item = cardItems[i] as? CardsListItem.PhotoItem ?: continue
+                    val p = item.indexedPhoto.photo
                     if (p.isGif) continue
                     val key = cardCacheKey(p)
                     if (GalleryImageLoader.getMemoryCachedBitmap(imageLoader, key) == null) {
@@ -143,28 +213,44 @@ fun CardsGalleryView(
                 .fillMaxSize()
                 .testTag("gallery_cards_view")
         ) {
-            listItemsIndexed(
-                items = photos,
-                key = { _, photo -> photo.uniqueKey },
-                contentType = { _, photo -> photo.mediaType }
-            ) { index, photo ->
-                val isSelected = photo.uniqueKey in selectedPhotoKeys
-                PhotoFeedCard(
-                    index = index,
-                    photo = photo,
-                    imageLoader = imageLoader,
-                    isSelectionMode = isSelectionMode,
-                    isSelected = isSelected,
-                    isFastScrubbing = isFastScrubbing,
-                    onPhotoClick = onPhotoClick,
-                    onPhotoLongClick = onPhotoLongClick,
-                    onSharePhoto = onSharePhoto,
-                    onDeletePhoto = onDeletePhoto,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 620.dp)
-                        .testTag("card_photo_$index")
-                )
+            lazyItems(
+                items = cardItems,
+                key = { item -> item.key },
+                contentType = { item -> item.contentType }
+            ) { item ->
+                when (item) {
+                    is CardsListItem.DateHeader -> {
+                        DateSectionHeader(
+                            section = item.section,
+                            isFirstSection = item.isFirstSection,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 620.dp)
+                        )
+                    }
+
+                    is CardsListItem.PhotoItem -> {
+                        val indexed = item.indexedPhoto
+                        val photo = indexed.photo
+                        val isSelected = photo.uniqueKey in selectedPhotoKeys
+                        PhotoFeedCard(
+                            index = indexed.flatIndex,
+                            photo = photo,
+                            imageLoader = imageLoader,
+                            isSelectionMode = isSelectionMode,
+                            isSelected = isSelected,
+                            isFastScrubbing = isFastScrubbing,
+                            onPhotoClick = onPhotoClick,
+                            onPhotoLongClick = onPhotoLongClick,
+                            onSharePhoto = onSharePhoto,
+                            onDeletePhoto = onDeletePhoto,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 620.dp)
+                                .testTag("card_photo_${indexed.flatIndex}")
+                        )
+                    }
+                }
             }
         }
 
@@ -173,39 +259,43 @@ fun CardsGalleryView(
             scrollFraction = {
                 val layoutInfo = listState.layoutInfo
                 val first = layoutInfo.visibleItemsInfo.firstOrNull()
-                if (first == null) {
+                if (first == null || scrollLookup.itemTops.isEmpty()) {
                     0f
                 } else {
-                    val firstHeight = (first.size + spacingPx).coerceAtLeast(1f)
-                    val subProgress = ((-first.offset).coerceAtLeast(0).toFloat() / firstHeight).coerceIn(0f, 1f)
-                    val exactIndex = first.index + subProgress
-                    val viewportCards = (layoutInfo.viewportSize.height.toFloat() / avgCardHeightPx).coerceAtLeast(1f)
-                    val maxIndex = (photos.size - viewportCards).coerceAtLeast(1f)
-                    (exactIndex / maxIndex).coerceIn(0f, 1f)
+                    val viewportHeight = layoutInfo.viewportSize.height.toFloat().coerceAtLeast(1f)
+                    val maxScroll = (scrollLookup.totalHeightPx - viewportHeight).coerceAtLeast(1f)
+                    val safeIdx = first.index.coerceIn(0, scrollLookup.itemTops.lastIndex)
+                    val currentY = scrollLookup.itemTops[safeIdx] + (-first.offset).coerceAtLeast(0)
+                    (currentY / maxScroll).coerceIn(0f, 1f)
                 }
             },
             canScrollForward = { listState.canScrollForward },
             canScrollBackward = { listState.canScrollBackward },
             onScrollToFraction = { fraction ->
-                if (photos.isNotEmpty()) {
+                if (cardItems.isNotEmpty()) {
                     when {
                         fraction <= 0.001f -> listState.scrollToItem(0, 0)
-                        fraction >= 0.999f -> listState.scrollToItem(photos.lastIndex, 100_000)
+                        fraction >= 0.999f -> listState.scrollToItem(cardItems.lastIndex, 100_000)
                         else -> {
                             val layoutInfo = listState.layoutInfo
-                            val viewportCards = (layoutInfo.viewportSize.height.toFloat() / avgCardHeightPx).coerceAtLeast(1f)
-                            val maxIndex = (photos.size - viewportCards).coerceAtLeast(1f)
-                            val exactIndex = fraction * maxIndex
-                            val targetIndex = exactIndex.toInt().coerceIn(0, photos.lastIndex)
-                            val estCardHeight = (cardWidthPx / photos[targetIndex].aspectRatio.coerceIn(0.75f, 1.8f)) + footerPx + spacingPx
-                            val offsetPx = ((exactIndex - targetIndex) * estCardHeight).roundToInt().coerceAtLeast(0)
-                            listState.scrollToItem(targetIndex, offsetPx)
+                            val viewportHeight = layoutInfo.viewportSize.height.toFloat().coerceAtLeast(1f)
+                            val maxScroll = (scrollLookup.totalHeightPx - viewportHeight).coerceAtLeast(1f)
+                            val targetY = fraction * maxScroll
+                            val targetIdx = scrollLookup.findItemIndexAtY(targetY)
+                            val offsetPx = (targetY - scrollLookup.itemTops[targetIdx])
+                                .roundToInt()
+                                .coerceAtLeast(0)
+                            listState.scrollToItem(targetIdx, offsetPx)
                         }
                     }
                 }
             },
             onScrubbingChange = { isFastScrubbing = it },
-            bottomPadding = bottomPadding
+            bottomPadding = bottomPadding,
+            photoIndexForFraction = { fraction ->
+                val viewportHeight = listState.layoutInfo.viewportSize.height.toFloat().coerceAtLeast(1f)
+                scrollLookup.photoIndexForFraction(fraction, viewportHeight)
+            }
         )
     }
 }
@@ -213,6 +303,7 @@ fun CardsGalleryView(
 @Composable
 fun FilmstripGalleryView(
     photos: List<DevicePhoto>,
+    sections: List<GalleryDateSection>,
     activeIndex: Int,
     isSelectionMode: Boolean,
     selectedPhotoKeys: Set<String>,
@@ -230,6 +321,21 @@ fun FilmstripGalleryView(
     val stripState = rememberLazyListState()
     val context = LocalContext.current
     val imageLoader = remember(context) { GalleryImageLoader.get(context) }
+
+    val (filmstripItems, photoIndexToStripIndex) = remember(sections, photos.size) {
+        val items = mutableListOf<FilmstripListItem>()
+        val mapping = IntArray(photos.size)
+        sections.forEach { section ->
+            items.add(FilmstripListItem.DateSeparator(section))
+            section.items.forEach { indexedPhoto ->
+                if (indexedPhoto.flatIndex in mapping.indices) {
+                    mapping[indexedPhoto.flatIndex] = items.size
+                }
+                items.add(FilmstripListItem.PhotoItem(indexedPhoto))
+            }
+        }
+        items to mapping
+    }
 
     val heroRequest = remember(activePhoto.uniqueKey, activePhoto.dateModifiedSeconds, activePhoto.isGif) {
         val key = "hero_${activePhoto.uniqueKey}_${activePhoto.dateModifiedSeconds}_1080"
@@ -249,8 +355,10 @@ fun FilmstripGalleryView(
         builder.build()
     }
 
-    LaunchedEffect(safeIndex) {
-        stripState.animateScrollToItem(safeIndex)
+    LaunchedEffect(safeIndex, photoIndexToStripIndex) {
+        val stripTarget = photoIndexToStripIndex.getOrElse(safeIndex) { safeIndex }
+            .coerceIn(0, (filmstripItems.size - 1).coerceAtLeast(0))
+        stripState.animateScrollToItem(stripTarget)
     }
 
     BoxWithConstraints(
@@ -354,8 +462,8 @@ fun FilmstripGalleryView(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    val dateText = remember(activePhoto.dateModifiedSeconds) {
-                                        ShareHelper.formatPhotoDate(activePhoto.dateModifiedSeconds)
+                                    val dateText = remember(activePhoto.displayDateSeconds) {
+                                        ShareHelper.formatPhotoDate(activePhoto.displayDateSeconds)
                                     }
                                     val durationText = remember(activePhoto.durationMs) {
                                         ShareHelper.formatDuration(activePhoto.durationMs)
@@ -428,7 +536,7 @@ fun FilmstripGalleryView(
                 }
             }
 
-            // Horizontal filmstrip scrubber
+            // Horizontal filmstrip scrubber with date separators
             LazyRow(
                 state = stripState,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -438,24 +546,34 @@ fun FilmstripGalleryView(
                     .height(84.dp)
                     .testTag("filmstrip_thumbnail_row")
             ) {
-                listItemsIndexed(
-                    items = photos,
-                    key = { _, photo -> photo.uniqueKey },
-                    contentType = { _, photo -> photo.mediaType }
-                ) { index, photo ->
-                    val isCurrent = index == safeIndex
-                    val isSelected = photo.uniqueKey in selectedPhotoKeys
-                    FilmstripThumbnail(
-                        index = index,
-                        photo = photo,
-                        imageLoader = imageLoader,
-                        isCurrent = isCurrent,
-                        isSelectionMode = isSelectionMode,
-                        isSelected = isSelected,
-                        onSelectIndex = onSelectFilmstripIndex,
-                        onLongClick = onPhotoLongClick,
-                        modifier = Modifier.testTag("filmstrip_thumb_$index")
-                    )
+                lazyItems(
+                    items = filmstripItems,
+                    key = { item -> item.key },
+                    contentType = { item -> item.contentType }
+                ) { item ->
+                    when (item) {
+                        is FilmstripListItem.DateSeparator -> {
+                            FilmstripDateSeparator(section = item.section)
+                        }
+
+                        is FilmstripListItem.PhotoItem -> {
+                            val indexed = item.indexedPhoto
+                            val photo = indexed.photo
+                            val isCurrent = indexed.flatIndex == safeIndex
+                            val isSelected = photo.uniqueKey in selectedPhotoKeys
+                            FilmstripThumbnail(
+                                index = indexed.flatIndex,
+                                photo = photo,
+                                imageLoader = imageLoader,
+                                isCurrent = isCurrent,
+                                isSelectionMode = isSelectionMode,
+                                isSelected = isSelected,
+                                onSelectIndex = onSelectFilmstripIndex,
+                                onLongClick = onPhotoLongClick,
+                                modifier = Modifier.testTag("filmstrip_thumb_${indexed.flatIndex}")
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -603,8 +721,8 @@ private fun PhotoFeedCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
-                    val subtitle = remember(photo.dateModifiedSeconds, photo.width, photo.height, photo.bucketName) {
-                        val dateLabel = ShareHelper.formatPhotoDate(photo.dateModifiedSeconds)
+                    val subtitle = remember(photo.displayDateSeconds, photo.width, photo.height, photo.bucketName) {
+                        val dateLabel = ShareHelper.formatPhotoDate(photo.displayDateSeconds)
                         buildList {
                             if (dateLabel.isNotBlank()) add(dateLabel)
                             if (photo.width > 0 && photo.height > 0) add("${photo.width}×${photo.height}")
